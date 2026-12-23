@@ -3,6 +3,7 @@ package securepipes
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -227,7 +228,8 @@ func TestMigrateKnownHosts(t *testing.T) {
 	if string(got) != want {
 		t.Errorf("known_hosts =\n%s\nwant\n%s", got, want)
 	}
-	if st, _ := os.Stat(dest); st.Mode().Perm() != 0o600 {
+	// Windows has no Unix permission bits; the data dir ACL protects it there.
+	if st, _ := os.Stat(dest); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Errorf("perm = %v", st.Mode().Perm())
 	}
 
