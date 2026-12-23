@@ -1,0 +1,16 @@
+# Go is formatted by gofumpt/goimports, not Prettier
+*.go
+go.mod
+go.sum
+# Generated / build output
+node_modules/
+frontend/dist/
+frontend/wailsjs/
+frontend/bindings/
+build/
+dist/
+bin/
+# Fixtures must stay byte-exact
+docs/fixtures/
+**/testdata/
+*.plist

@@ -1,0 +1,17 @@
+{
+  "fixed": {
+    "file_version": "0.1.0",
+    "product_version": "0.1.0"
+  },
+  "info": {
+    "0409": {
+      "FileVersion": "0.1.0",
+      "ProductVersion": "0.1.0",
+      "CompanyName": "PipeWrench contributors",
+      "FileDescription": "PipeWrench \u2013 keeps your SSH tunnels open",
+      "LegalCopyright": "\u00a9 2026 PipeWrench contributors",
+      "ProductName": "PipeWrench",
+      "Comments": "SSH tunnel manager"
+    }
+  }
+}

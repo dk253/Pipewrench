@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+    <dict>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        <key>CFBundleName</key><string>PipeWrench</string>
+        <key>CFBundleDisplayName</key><string>PipeWrench</string>
+        <key>CFBundleExecutable</key><string>PipeWrench</string>
+        <key>CFBundleIdentifier</key><string>io.github.dk253.pipewrench</string>
+        <key>CFBundleVersion</key><string>0.1.0</string>
+        <key>CFBundleShortVersionString</key><string>0.1.0</string>
+        <key>CFBundleIconFile</key><string>icons</string>
+        <key>CFBundleIconName</key><string>appicon</string>
+        <key>LSMinimumSystemVersion</key><string>13.0.0</string>
+        <key>LSUIElement</key><true/>
+        <key>NSHighResolutionCapable</key><string>true</string>
+        <key>NSLocalNetworkUsageDescription</key><string>PipeWrench connects to SSH servers on your local network or VPN to open the tunnels you turn on.</string>
+        <key>NSHumanReadableCopyright</key><string>© 2026 PipeWrench contributors</string>
+    </dict>
+</plist>

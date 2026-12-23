@@ -1,0 +1,65 @@
+version: '3'
+
+includes:
+  common: ./build/Taskfile.yml
+  windows: ./build/windows/Taskfile.yml
+  darwin: ./build/darwin/Taskfile.yml
+
+vars:
+  APP_NAME: PipeWrench
+  BIN_DIR: bin
+  PACKAGE_MANAGER: npm
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  build:
+    desc: Build the app binary for this OS
+    cmds:
+      - task: '{{OS}}:build'
+
+  package:
+    desc: Build a runnable bundle (.app on macOS, .exe on Windows)
+    cmds:
+      - task: '{{OS}}:package'
+
+  install:
+    desc: Package and install PipeWrench.app into /Applications (macOS)
+    platforms: [darwin]
+    deps: [package]
+    cmds:
+      - rm -rf /Applications/PipeWrench.app
+      - ditto bin/PipeWrench.app /Applications/PipeWrench.app
+      - echo "Installed /Applications/PipeWrench.app"
+
+  dev:
+    desc: Run with hot reload
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}
+
+  test:
+    desc: Run Go tests with the race detector
+    cmds:
+      - go test -race -count=1 . ./internal/...
+
+  lint:
+    desc: Lint Go and TypeScript
+    cmds:
+      - golangci-lint run . ./internal/...
+      - cd frontend && npx tsc --noEmit
+
+  fmt:
+    desc: Format everything
+    cmds:
+      - golangci-lint fmt . ./internal/...
+      - cd frontend && npx prettier --write src
+
+  check:
+    desc: Everything CI runs
+    cmds:
+      - task: lint
+      - task: test
+      - GOOS=windows GOARCH=amd64 go build -o /dev/null .

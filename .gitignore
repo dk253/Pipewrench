@@ -1,0 +1,130 @@
+# ─── Secrets & real user data — NEVER commit ─────────────────────────────
+# SSH keys / certs
+id_rsa*
+id_ecdsa*
+id_ed25519*
+id_dsa*
+*.pem
+*.key
+*.ppk
+*.p12
+*.pfx
+*.cer
+*.crt
+*.csr
+*.mobileprovision
+*.provisionprofile
+# Real Secure Pipes data (sanitized fixtures live in docs/fixtures/ and testdata/)
+net.edgeservices*.plist
+*.known_hosts
+*.ssh_config
+known_hosts
+!**/testdata/**/known_hosts
+# PipeWrench runtime state if a dev run writes it into the repo
+/config.json
+/config.json.bak
+audit.log
+/history/
+*.sock
+# Env / credentials
+.env
+.env.*
+!.env.example
+*.secret
+*.secrets
+credentials*.json
+secrets*.json
+my.cnf
+.netrc
+# Apple notarization / signing
+*.keychain
+*.keychain-db
+AuthKey_*.p8
+notarytool-*.json
+
+# ─── Go ──────────────────────────────────────────────────────────────────
+/bin/
+/dist/
+/build/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+*.coverprofile
+go.work
+go.work.sum
+/vendor/
+
+# ─── Wails ───────────────────────────────────────────────────────────────
+build/bin/
+frontend/wailsjs/
+frontend/bindings/
+*.syso
+
+# ─── Frontend (Node / Vite) ──────────────────────────────────────────────
+node_modules/
+frontend/dist/
+.vite/
+.svelte-kit/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.eslintcache
+.stylelintcache
+
+# ─── macOS app bundles & packaging ───────────────────────────────────────
+*.app/
+*.dmg
+*.pkg
+*.zip
+*.dSYM/
+xcuserdata/
+DerivedData/
+
+# ─── OS junk ─────────────────────────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ─── Editors / IDEs ──────────────────────────────────────────────────────
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+*~
+.fleet/
+
+# ─── Claude Code (keep shared project config, ignore personal) ───────────
+.claude/settings.local.json
+CLAUDE.local.md
+
+# ─── Logs / temp ─────────────────────────────────────────────────────────
+*.log
+logs/
+tmp/
+temp/
+.cache/
+
+# ─── Private owner data (real hostnames, IPs, screenshots) ──────────────
+docs/private/
+
+# Task runner cache
+.task/
+build/windows/nsis/MicrosoftEdgeWebview2Setup.exe

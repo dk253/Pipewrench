@@ -1,0 +1,431 @@
+// Package config defines the PipeWrench tunnel model and persists it as JSON.
+//
+// Only the running app (internal/manager) writes the config file. Everything
+// else (UI, tray, CLI, MCP) goes through the manager. Secrets are never stored
+// here; see internal/secrets.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// CurrentVersion is the config file schema version.
+const CurrentVersion = 1
+
+// Defaults for new and imported tunnels.
+const (
+	DefaultSSHPort            = 22
+	DefaultKeepAliveSec       = 15
+	DefaultKeepAliveMaxMissed = 3
+	DefaultLocalBind          = "127.0.0.1"
+)
+
+// Auth methods.
+const (
+	AuthAuto     = "auto"
+	AuthAgent    = "agent"
+	AuthKey      = "key"
+	AuthPassword = "password"
+)
+
+// Sources recorded in Connection.UpdatedBy.
+const (
+	ByUI     = "ui"
+	ByImport = "import"
+	ByClaude = "claude"
+	ByCLI    = "cli"
+)
+
+// Assistant access levels.
+const (
+	AssistantFull     = "full"
+	AssistantReadOnly = "readOnly"
+	AssistantOff      = "off"
+)
+
+// LegacyOptions holds Secure Pipes values kept only for round-trip fidelity.
+// The engine ignores them: it always reconnects, always checks host keys
+// (trust on first use), and never compresses.
+type LegacyOptions struct {
+	Compress          bool `json:"compress,omitempty"`
+	StrictHostKeys    bool `json:"strictHostKeys,omitempty"`
+	AutoReconnect     bool `json:"autoReconnect,omitempty"`
+	ReconnectDelaySec int  `json:"reconnectDelaySec,omitempty"`
+}
+
+// Connection is one local port forward ("tunnel").
+type Connection struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	SSHHost      string `json:"sshHost"`
+	SSHPort      int    `json:"sshPort"`
+	SSHUser      string `json:"sshUser"`
+	AuthMethod   string `json:"authMethod"`
+	IdentityFile string `json:"identityFile,omitempty"`
+	LocalBind    string `json:"localBind"`
+	LocalPort    int    `json:"localPort"`
+	RemoteHost   string `json:"remoteHost"`
+	RemotePort   int    `json:"remotePort"`
+
+	StartOnLaunch bool `json:"startOnLaunch"`
+	ShowInMenu    bool `json:"showInMenu"`
+
+	// Engine tuning. Not shown in the UI.
+	KeepAliveSec       int `json:"keepAliveSec"`
+	KeepAliveMaxMissed int `json:"keepAliveMaxMissed"`
+
+	Legacy *LegacyOptions `json:"legacy,omitempty"`
+
+	Revision  int       `json:"revision"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	UpdatedBy string    `json:"updatedBy"`
+}
+
+// Settings are app-wide preferences.
+type Settings struct {
+	AssistantAccess string `json:"assistantAccess"`
+	LaunchAtLogin   bool   `json:"launchAtLogin"`
+	// LoginOfferShown records that the in-context "start at login" offer was shown.
+	LoginOfferShown bool `json:"loginOfferShown,omitempty"`
+	// SecurePipesImportDone records that the first-run Secure Pipes import ran
+	// (or was declined), so it is not offered automatically again.
+	SecurePipesImportDone bool `json:"securePipesImportDone,omitempty"`
+}
+
+// File is the on-disk config document.
+type File struct {
+	Version     int          `json:"version"`
+	Settings    Settings     `json:"settings"`
+	Connections []Connection `json:"connections"`
+	// Desired records which tunnels the user left on, so tunnels with
+	// StartOnLaunch come back after a restart. Keyed by connection ID.
+	Desired map[string]bool `json:"desired,omitempty"`
+}
+
+// New returns an empty config with defaults.
+func New() *File {
+	return &File{
+		Version:  CurrentVersion,
+		Settings: Settings{AssistantAccess: AssistantFull},
+		Desired:  map[string]bool{},
+	}
+}
+
+// NewConnection returns a connection pre-filled with defaults and a fresh ID.
+func NewConnection() Connection {
+	return Connection{
+		ID:                 uuid.NewString(),
+		SSHPort:            DefaultSSHPort,
+		AuthMethod:         AuthAuto,
+		LocalBind:          DefaultLocalBind,
+		RemoteHost:         "localhost",
+		ShowInMenu:         true,
+		KeepAliveSec:       DefaultKeepAliveSec,
+		KeepAliveMaxMissed: DefaultKeepAliveMaxMissed,
+	}
+}
+
+// ApplyDefaults fills zero-valued fields with defaults. It does not touch
+// booleans, because false is a meaningful value for them.
+func (c *Connection) ApplyDefaults() {
+	if c.ID == "" {
+		c.ID = uuid.NewString()
+	}
+	if c.SSHPort == 0 {
+		c.SSHPort = DefaultSSHPort
+	}
+	if c.AuthMethod == "" {
+		c.AuthMethod = AuthAuto
+	}
+	if c.LocalBind == "" {
+		c.LocalBind = DefaultLocalBind
+	}
+	if c.RemoteHost == "" {
+		c.RemoteHost = "localhost"
+	}
+	if c.KeepAliveSec <= 0 {
+		c.KeepAliveSec = DefaultKeepAliveSec
+	}
+	if c.KeepAliveMaxMissed <= 0 {
+		c.KeepAliveMaxMissed = DefaultKeepAliveMaxMissed
+	}
+}
+
+// Trim removes surrounding whitespace from all string fields.
+func (c *Connection) Trim() {
+	c.Name = strings.TrimSpace(c.Name)
+	c.SSHHost = strings.TrimSpace(c.SSHHost)
+	c.SSHUser = strings.TrimSpace(c.SSHUser)
+	c.IdentityFile = strings.TrimSpace(c.IdentityFile)
+	c.LocalBind = strings.TrimSpace(c.LocalBind)
+	c.RemoteHost = strings.TrimSpace(c.RemoteHost)
+}
+
+// ServerKey identifies the SSH server a tunnel goes through. Tunnels sharing a
+// ServerKey share one SSH connection.
+func (c *Connection) ServerKey() string {
+	return fmt.Sprintf("%s@%s:%d|%s|%s", c.SSHUser, strings.ToLower(c.SSHHost), c.SSHPort, c.AuthMethod, c.IdentityFile)
+}
+
+// ServerLabel is the human label for the SSH server ("host" or "host:2222").
+func (c *Connection) ServerLabel() string {
+	if c.SSHPort == 0 || c.SSHPort == DefaultSSHPort {
+		return c.SSHHost
+	}
+	return fmt.Sprintf("%s:%d", c.SSHHost, c.SSHPort)
+}
+
+// LocalAddress is what a client connects to ("localhost:3307").
+func (c *Connection) LocalAddress() string {
+	return fmt.Sprintf("localhost:%d", c.LocalPort)
+}
+
+// IsLANExposed reports whether the bind address accepts connections from
+// other machines.
+func (c *Connection) IsLANExposed() bool {
+	return IsLANBind(c.LocalBind)
+}
+
+// IsLANBind reports whether a bind address is reachable from other machines.
+func IsLANBind(bind string) bool {
+	b := strings.TrimSpace(strings.ToLower(bind))
+	switch b {
+	case "", "localhost", "127.0.0.1", "::1", "[::1]":
+		return false
+	case "*", "0.0.0.0", "::", "[::]":
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(b, "[]"))
+	if ip == nil {
+		return true // unknown hostnames: assume exposed
+	}
+	return !ip.IsLoopback()
+}
+
+// FieldError is a validation error on one field.
+type FieldError struct {
+	Field string `json:"field"`
+	Error string `json:"error"`
+}
+
+// ValidationError collects field errors.
+type ValidationError struct {
+	Fields []FieldError `json:"fields"`
+}
+
+func (v *ValidationError) Error() string {
+	parts := make([]string, 0, len(v.Fields))
+	for _, f := range v.Fields {
+		parts = append(parts, f.Field+": "+f.Error)
+	}
+	return "invalid tunnel: " + strings.Join(parts, "; ")
+}
+
+// Validate checks a single connection. others are the other saved
+// connections, used for the name uniqueness check.
+func (c *Connection) Validate(others []Connection) error {
+	var errs []FieldError
+	add := func(f, e string) { errs = append(errs, FieldError{f, e}) }
+	if c.Name == "" {
+		add("name", "is required")
+	}
+	for _, o := range others {
+		if o.ID != c.ID && strings.EqualFold(o.Name, c.Name) && c.Name != "" {
+			add("name", fmt.Sprintf("another tunnel is already called %q", o.Name))
+			break
+		}
+	}
+	if c.SSHHost == "" {
+		add("sshHost", "is required")
+	} else if strings.ContainsAny(c.SSHHost, " \t/@") {
+		add("sshHost", "must be a hostname or IP address")
+	}
+	if c.SSHUser == "" {
+		add("sshUser", "is required")
+	}
+	checkPort := func(field string, p int) {
+		if p < 1 || p > 65535 {
+			add(field, "must be between 1 and 65535")
+		}
+	}
+	checkPort("sshPort", c.SSHPort)
+	checkPort("localPort", c.LocalPort)
+	checkPort("remotePort", c.RemotePort)
+	if c.RemoteHost == "" {
+		add("remoteHost", "is required")
+	}
+	if !validBind(c.LocalBind) {
+		add("localBind", "must be an IP address, localhost, or *")
+	}
+	switch c.AuthMethod {
+	case AuthAuto, AuthAgent, AuthKey, AuthPassword:
+	default:
+		add("authMethod", "must be auto, agent, key or password")
+	}
+	if c.AuthMethod == AuthKey && c.IdentityFile == "" {
+		add("identityFile", "is required when signing in with a specific key")
+	}
+	if len(errs) > 0 {
+		return &ValidationError{Fields: errs}
+	}
+	return nil
+}
+
+func validBind(b string) bool {
+	switch strings.ToLower(b) {
+	case "*", "localhost":
+		return true
+	}
+	return net.ParseIP(strings.Trim(b, "[]")) != nil
+}
+
+// BindAddresses returns the concrete listen addresses for a bind value.
+// "*" binds IPv4 and IPv6 wildcards; "localhost" binds both loopbacks.
+func BindAddresses(bind string, port int) []string {
+	p := fmt.Sprint(port)
+	switch strings.ToLower(strings.TrimSpace(bind)) {
+	case "*", "0.0.0.0":
+		return []string{net.JoinHostPort("0.0.0.0", p), net.JoinHostPort("::", p)}
+	case "localhost", "":
+		return []string{net.JoinHostPort("127.0.0.1", p), net.JoinHostPort("::1", p)}
+	}
+	return []string{net.JoinHostPort(strings.Trim(bind, "[]"), p)}
+}
+
+// ExpandHome expands a leading ~ to the user's home directory.
+func ExpandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if h, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(h, p[1:])
+		}
+	}
+	return p
+}
+
+// Find returns the index of a connection by ID or exact (case-insensitive) name.
+func (f *File) Find(idOrName string) int {
+	for i, c := range f.Connections {
+		if c.ID == idOrName {
+			return i
+		}
+	}
+	for i, c := range f.Connections {
+		if strings.EqualFold(c.Name, idOrName) {
+			return i
+		}
+	}
+	return -1
+}
+
+// Sort orders connections by name (case-insensitive).
+func (f *File) Sort() {
+	sort.SliceStable(f.Connections, func(i, j int) bool {
+		return strings.ToLower(f.Connections[i].Name) < strings.ToLower(f.Connections[j].Name)
+	})
+}
+
+// UniqueName returns base, or "base 2", "base 3"... if taken.
+func (f *File) UniqueName(base string) string {
+	taken := map[string]bool{}
+	for _, c := range f.Connections {
+		taken[strings.ToLower(c.Name)] = true
+	}
+	if !taken[strings.ToLower(base)] {
+		return base
+	}
+	for i := 2; ; i++ {
+		n := fmt.Sprintf("%s %d", base, i)
+		if !taken[strings.ToLower(n)] {
+			return n
+		}
+	}
+}
+
+// Clone returns a deep copy.
+func (f *File) Clone() *File {
+	b, _ := json.Marshal(f)
+	out := New()
+	_ = json.Unmarshal(b, out)
+	if out.Desired == nil {
+		out.Desired = map[string]bool{}
+	}
+	return out
+}
+
+// ErrNotFound is returned when a config file does not exist.
+var ErrNotFound = errors.New("config file not found")
+
+// Load reads a config file. It returns ErrNotFound if it doesn't exist.
+func Load(path string) (*File, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // app config path
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	f := New()
+	if err := json.Unmarshal(b, f); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if f.Desired == nil {
+		f.Desired = map[string]bool{}
+	}
+	if f.Settings.AssistantAccess == "" {
+		f.Settings.AssistantAccess = AssistantFull
+	}
+	for i := range f.Connections {
+		f.Connections[i].ApplyDefaults()
+	}
+	return f, nil
+}
+
+// Save writes the config atomically (temp file + rename) with 0600
+// permissions, keeping the previous version as path+".bak".
+func Save(path string, f *File) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f.Version = CurrentVersion
+	b, err := json.MarshalIndent(f, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.json")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) //nolint:errcheck // best effort cleanup; no-op after rename
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		tmp.Close() //nolint:errcheck,gosec // already failing
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close() //nolint:errcheck,gosec // already failing
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close() //nolint:errcheck,gosec // already failing
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); err == nil {
+		if old, err := os.ReadFile(path); err == nil { //nolint:gosec // app config path
+			_ = os.WriteFile(path+".bak", old, 0o600) //nolint:gosec // app config path
+		}
+	}
+	return os.Rename(tmpName, path)
+}

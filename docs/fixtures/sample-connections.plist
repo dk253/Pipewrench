@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Sanitized fixture matching the real structure of
+  ~/Library/Preferences/net.edgeservices.connections.plist (Secure Pipes 0.99.10).
+  NOTE the inconsistent value types in the real file, preserved here on purpose:
+    - booleans appear as <true/>, <false/>, AND <integer>0|1</integer>
+    - ports are <string>, intervals are <integer>
+    - unused string fields contain a single space " " rather than being empty
+  The importer must tolerate all of these.
+-->
+<plist version="1.0">
+<dict>
+	<key>Local Forwards</key>
+	<dict>
+		<key>children</key>
+		<dict>
+			<key>Example MySQL</key>
+			<dict>
+				<key>config</key>
+				<dict>
+					<key>UUID</key><string>11111111-1111-1111-1111-111111111111</string>
+					<key>autoReconnect</key><true/>
+					<key>bonjourServiceName</key><string>mysql</string>
+					<key>compressData</key><integer>0</integer>
+					<key>dirty</key><integer>1</integer>
+					<key>hostnameScriptFile</key><string> </string>
+					<key>httpProxyHost</key><string> </string>
+					<key>httpProxyNeedsPassword</key><integer>0</integer>
+					<key>httpProxyPort</key><string>8080</string>
+					<key>includeInMenu</key><integer>1</integer>
+					<key>lastRevisionBy</key><string>22222222-2222-2222-2222-222222222222</string>
+					<key>localBindAddress</key><string>*</string>
+					<key>localBindPort</key><string>3307</string>
+					<key>managedConnection</key><integer>0</integer>
+					<key>name</key><string>Example MySQL</string>
+					<key>reconnectInterval</key><integer>30</integer>
+					<key>remoteHost</key><string>localhost</string>
+					<key>remotePort</key><string>3306</string>
+					<key>revisionTime</key><real>1640217146904.3411</real>
+					<key>sshIdentityFile</key><string>/Users/example/.ssh/id_rsa</string>
+					<key>sshPort</key><string>22</string>
+					<key>sshServer</key><string>db.example.com</string>
+					<key>sshServerAliveCountMax</key><integer>5</integer>
+					<key>sshServerAliveInterval</key><integer>30</integer>
+					<key>sshUsername</key><string>root</string>
+					<key>startOnLaunch</key><false/>
+					<key>strictHostKeys</key><integer>1</integer>
+					<key>useCustomIdentity</key><true/>
+					<key>useHTTPProxy</key><integer>0</integer>
+					<key>useScriptForHostname</key><integer>0</integer>
+				</dict>
+				<key>type</key><integer>1</integer>
+			</dict>
+			<key>Example Postgres</key>
+			<dict>
+				<key>config</key>
+				<dict>
+					<key>UUID</key><string>33333333-3333-3333-3333-333333333333</string>
+					<key>autoReconnect</key><integer>0</integer>
+					<key>compressData</key><integer>1</integer>
+					<key>includeInMenu</key><integer>1</integer>
+					<key>localBindAddress</key><string>localhost</string>
+					<key>localBindPort</key><string>5433</string>
+					<key>name</key><string>Example Postgres</string>
+					<key>reconnectInterval</key><integer>30</integer>
+					<key>remoteHost</key><string>localhost</string>
+					<key>remotePort</key><string>5432</string>
+					<key>sshIdentityFile</key><string>/Users/example/.ssh/id_ed25519</string>
+					<key>sshPort</key><string>2222</string>
+					<key>sshServer</key><string>192.0.2.44</string>
+					<key>sshServerAliveCountMax</key><integer>3</integer>
+					<key>sshServerAliveInterval</key><integer>15</integer>
+					<key>sshUsername</key><string>alex</string>
+					<key>startOnLaunch</key><integer>1</integer>
+					<key>strictHostKeys</key><integer>0</integer>
+					<key>useCustomIdentity</key><false/>
+					<key>useHTTPProxy</key><integer>0</integer>
+					<key>useScriptForHostname</key><integer>0</integer>
+				</dict>
+				<key>type</key><integer>1</integer>
+			</dict>
+			<key>Example RabbitMQ (port clash)</key>
+			<dict>
+				<key>config</key>
+				<dict>
+					<key>UUID</key><string>44444444-4444-4444-4444-444444444444</string>
+					<key>autoReconnect</key><true/>
+					<key>includeInMenu</key><integer>0</integer>
+					<key>localBindAddress</key><string>*</string>
+					<key>localBindPort</key><string>3307</string>
+					<key>name</key><string>Example RabbitMQ (port clash)</string>
+					<key>reconnectInterval</key><integer>30</integer>
+					<key>remoteHost</key><string>localhost</string>
+					<key>remotePort</key><string>5672</string>
+					<key>sshIdentityFile</key><string>/Users/example/.ssh/id_rsa</string>
+					<key>sshPort</key><string>22</string>
+					<key>sshServer</key><string>mq.example.com</string>
+					<key>sshServerAliveCountMax</key><integer>5</integer>
+					<key>sshServerAliveInterval</key><integer>30</integer>
+					<key>sshUsername</key><string>ubuntu</string>
+					<key>startOnLaunch</key><integer>0</integer>
+					<key>strictHostKeys</key><integer>1</integer>
+					<key>useCustomIdentity</key><true/>
+				</dict>
+				<key>type</key><integer>1</integer>
+			</dict>
+		</dict>
+	</dict>
+</dict>
+</plist>
