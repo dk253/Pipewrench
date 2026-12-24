@@ -91,6 +91,8 @@ const usage = `PipeWrench keeps SSH and AWS Session Manager tunnels open.
   pipewrench ctl set NAME key=value… [--restart] [--allow-lan]
   pipewrench ctl rm NAME     delete a tunnel (undo: pipewrench ctl undo)
   pipewrench ctl test NAME   check sign-in and the remote service
+  pipewrench ctl export NAME… [--no-users] [-o FILE]   share tunnels (no secrets)
+  pipewrench ctl import FILE [--user NAME] [--profile OLD=NEW] [--allow-lan] [--dry-run]
   pipewrench mcp             MCP server for Claude (stdio)`
 
 func runApp(headless, background bool) error {

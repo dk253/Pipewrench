@@ -346,14 +346,18 @@ func (s *Server) dispatch(req Request) (any, error) {
 		by = config.ByClaude
 	}
 	var p struct {
-		ID               string          `json:"id"`
-		Revision         int             `json:"revision"`
-		Restart          bool            `json:"restart"`
-		AllowLanExposure bool            `json:"allowLanExposure"`
-		Changes          map[string]any  `json:"changes"`
-		Tunnel           *TunnelSpec     `json:"tunnel"`
-		Wait             *bool           `json:"wait"`
-		Raw              json.RawMessage `json:"-"`
+		ID               string              `json:"id"`
+		Revision         int                 `json:"revision"`
+		Restart          bool                `json:"restart"`
+		AllowLanExposure bool                `json:"allowLanExposure"`
+		Changes          map[string]any      `json:"changes"`
+		Tunnel           *TunnelSpec         `json:"tunnel"`
+		Wait             *bool               `json:"wait"`
+		Names            []string            `json:"names"`
+		IncludeUsers     bool                `json:"includeUsers"`
+		Data             string              `json:"data"`
+		Import           *manager.FileImport `json:"import"`
+		Raw              json.RawMessage     `json:"-"`
 	}
 	if len(req.Params) > 0 {
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -375,6 +379,27 @@ func (s *Server) dispatch(req Request) (any, error) {
 			out = append(out, toInfo(v))
 		}
 		return out, nil
+	case "export":
+		if len(p.Names) == 0 {
+			return nil, &Error{Code: CodeInvalid, Message: "name at least one tunnel to export"}
+		}
+		b, err := s.M.ExportTunnels(p.Names, p.IncludeUsers)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"data": string(b)}, nil
+	case "importPreview":
+		return s.M.PreviewFile([]byte(p.Data))
+	case "import":
+		var o manager.FileImport
+		if p.Import != nil {
+			o = *p.Import
+		}
+		n, err := s.M.ImportFile([]byte(p.Data), o, by)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int{"imported": n}, nil
 	case "get":
 		v, err := s.M.Get(p.ID)
 		if err != nil {

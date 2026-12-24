@@ -192,6 +192,10 @@ func resolveHost(cfg *sshcfg.Config, alias string) Host {
 	return h
 }
 
+// CurrentUser is the computer's username (without a Windows domain), the
+// usual default for SSH sign-in.
+func CurrentUser() string { return currentUser() }
+
 func currentUser() string {
 	if u, err := user.Current(); err == nil {
 		name := u.Username

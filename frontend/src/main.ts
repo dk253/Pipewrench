@@ -6,6 +6,7 @@ import type {
   Settings,
 } from '../bindings/github.com/dk253/pipewrench/internal/config/models.js'
 import type {
+  FilePreview,
   ImportPreview,
   Snapshot,
   TunnelView,
@@ -59,9 +60,11 @@ function secondsUntil(iso?: string | null): number {
   return Math.max(0, Math.round((Date.parse(iso) - Date.now()) / 1000))
 }
 function errMsg(e: unknown): string {
-  if (e && typeof e === 'object' && 'message' in e)
-    return String((e as { message: unknown }).message)
-  return String(e)
+  const m =
+    e && typeof e === 'object' && 'message' in e
+      ? String((e as { message: unknown }).message)
+      : String(e)
+  return m.charAt(0).toUpperCase() + m.slice(1)
 }
 
 const PRESETS: [number, string][] = [
@@ -81,7 +84,7 @@ const presetName = (p: number) => PRESETS.find(([n]) => n === p)?.[1]
 
 // ---------------------------------------------------------------- state
 
-type SheetKind = null | 'settings' | 'import'
+type SheetKind = null | 'settings' | 'import' | 'export'
 const S = {
   snap: null as Snapshot | null,
   selected: null as string | null,
@@ -92,7 +95,12 @@ const S = {
   errors: {} as Record<string, string>,
   filter: '',
   sheet: null as SheetKind,
-  importSource: 'securepipes' as 'securepipes' | 'sshconfig',
+  importSource: 'securepipes' as 'securepipes' | 'sshconfig' | 'file',
+  filePreview: null as FilePreview | null,
+  fileUser: '',
+  fileProfiles: {} as Record<string, string>,
+  exportChecked: new Set<string>(),
+  exportUsers: true,
   importPreview: null as ImportPreview | null,
   importChecked: new Set<string>(),
   importPrivate: false,
@@ -225,6 +233,15 @@ function buildSkeleton(root: HTMLElement) {
           { onclick: () => startNew(), title: 'New tunnel (⌘N)' },
           icon(icons.plus),
           'New Tunnel',
+        ),
+        h(
+          'button',
+          {
+            class: 'quiet small',
+            onclick: () => openExport(),
+            title: 'Share tunnels with a colleague',
+          },
+          'Share…',
         ),
         h('span', { class: 'spacer' }),
         h(
@@ -474,6 +491,7 @@ function emptyState() {
         : null,
       h('button', { class: sp ? '' : 'primary', onclick: () => startNew() }, 'New Tunnel'),
       h('button', { onclick: () => openImport('sshconfig') }, 'Import from SSH config'),
+      h('button', { onclick: () => openFileImport() }, 'Import from a file'),
     ),
   )
 }
@@ -1857,6 +1875,203 @@ async function openImport(src: 'securepipes' | 'sshconfig') {
   renderSheet()
 }
 
+// Opens a .pipewrench file (dialog, or text dropped on the window) and shows
+// the import preview.
+async function openFileImport(text?: string) {
+  let p: FilePreview | null
+  try {
+    p = text === undefined ? await API.OpenTunnelFile() : await API.PreviewTunnelFile(text)
+  } catch (e) {
+    showToast(errMsg(e))
+    return
+  }
+  if (!p) return // cancelled
+  S.importSource = 'file'
+  S.filePreview = p
+  S.importPreview = p
+  const tunnels = p.tunnels ?? []
+  S.importChecked = new Set(tunnels.map((t) => t.id))
+  // Files come from someone else: default to private (SHARE-PLAN S4).
+  S.importPrivate = true
+  S.fileUser = p.defaultUser
+  S.fileProfiles = {}
+  for (const name of p.missingProfiles ?? []) S.fileProfiles[name] = ''
+  S.sheet = 'import'
+  renderSheet()
+}
+
+function openExport() {
+  S.exportChecked = new Set(S.selected && !S.isNew ? [S.selected] : [])
+  S.exportUsers = true
+  S.sheet = 'export'
+  renderSheet()
+}
+
+function exportSheet() {
+  const gs = groups(tunnels())
+  const btn = h('button', { class: 'primary' }, '') as HTMLButtonElement
+  const update = () => {
+    const n = S.exportChecked.size
+    btn.textContent = n ? `Export ${n} Tunnel${n === 1 ? '' : 's'}…` : 'Export…'
+    btn.disabled = n === 0
+  }
+  btn.addEventListener('click', async () => {
+    try {
+      const path = await API.ExportTunnels([...S.exportChecked], S.exportUsers)
+      if (!path) return
+      closeSheet()
+      showToast(`Saved ${path.split(/[\\/]/).pop()}. Send it to your colleague.`)
+    } catch (e) {
+      showToast(errMsg(e))
+    }
+  })
+  update()
+  const boxes = new Map<string, HTMLInputElement>()
+  const groupBoxes: Array<{ box: HTMLInputElement; ids: string[] }> = []
+  const syncGroups = () => {
+    for (const g of groupBoxes) {
+      const n = g.ids.filter((id) => S.exportChecked.has(id)).length
+      g.box.checked = n === g.ids.length
+      g.box.indeterminate = n > 0 && n < g.ids.length
+    }
+  }
+  const list = h(
+    'div',
+    { class: 'import-list' },
+    ...gs.flatMap((g) => {
+      const ids = g.items.map((v) => v.config.id)
+      const gbox = h('input', {
+        type: 'checkbox',
+        onchange: (e: Event) => {
+          const on = (e.target as HTMLInputElement).checked
+          for (const id of ids) {
+            if (on) S.exportChecked.add(id)
+            else S.exportChecked.delete(id)
+            boxes.get(id)!.checked = on
+          }
+          syncGroups()
+          update()
+        },
+      }) as HTMLInputElement
+      groupBoxes.push({ box: gbox, ids })
+      return [
+        h(
+          'label',
+          { class: 'group-pick' },
+          gbox,
+          h('span', { class: 'nm' }, g.label),
+          g.aws ? h('span', { class: 'tag' }, 'AWS') : null,
+        ),
+        ...g.items.map((v) => {
+          const box = h('input', {
+            type: 'checkbox',
+            checked: S.exportChecked.has(v.config.id),
+            onchange: (e: Event) => {
+              if ((e.target as HTMLInputElement).checked) S.exportChecked.add(v.config.id)
+              else S.exportChecked.delete(v.config.id)
+              syncGroups()
+              update()
+            },
+          }) as HTMLInputElement
+          boxes.set(v.config.id, box)
+          return h(
+            'label',
+            { class: 'indent' },
+            box,
+            h('span', { class: 'nm' }, v.config.name),
+            h('span', { class: 'sub' }, `localhost:${v.config.localPort}`),
+          )
+        }),
+      ]
+    }),
+  )
+  syncGroups()
+  const title = 'Share tunnels with a colleague'
+  return h(
+    'div',
+    { class: 'sheet', role: 'dialog', 'aria-label': title },
+    h(
+      'header',
+      {},
+      h('h3', {}, title),
+      h(
+        'button',
+        { class: 'quiet icon-btn', 'aria-label': 'Close', onclick: closeSheet },
+        icon(icons.close),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'body' },
+      h(
+        'p',
+        { class: 'muted small' },
+        'Choose the tunnels to put in the file. They can import it on Mac or Windows.',
+      ),
+      list,
+      h(
+        'div',
+        { class: 'notes' },
+        h(
+          'label',
+          { class: 'check', style: 'display:flex;color:var(--text)' },
+          h('input', {
+            type: 'checkbox',
+            checked: S.exportUsers,
+            onchange: (e: Event) => (S.exportUsers = (e.target as HTMLInputElement).checked),
+          }),
+          'Include sign-in names (leave on if your team shares logins like ubuntu)',
+        ),
+        h(
+          'div',
+          { class: 'note-row muted' },
+          h('span', { style: 'width:13px' }),
+          'Not included: passwords, key files and AWS sign-ins. Your colleague signs in as themselves.',
+        ),
+      ),
+    ),
+    h('footer', {}, h('button', { onclick: closeSheet }, 'Cancel'), btn),
+  )
+}
+
+// The importer's own username and AWS profiles (SHARE-PLAN S2, S3).
+function fileOptions(fp: FilePreview) {
+  const missing = fp.missingProfiles ?? []
+  if (!fp.needsUser && !missing.length) return null
+  return h(
+    'div',
+    { class: 'file-opts' },
+    fp.needsUser
+      ? h(
+          'label',
+          { class: 'opt' },
+          h('span', {}, 'Your username on these servers'),
+          h('input', {
+            value: S.fileUser,
+            placeholder: fp.defaultUser,
+            spellcheck: 'false',
+            oninput: (e: Event) => (S.fileUser = (e.target as HTMLInputElement).value),
+          }),
+        )
+      : null,
+    ...missing.map((name) =>
+      h(
+        'label',
+        { class: 'opt' },
+        h('span', {}, `You have no AWS profile “${name}”. Sign in with:`),
+        h(
+          'select',
+          {
+            onchange: (e: Event) => (S.fileProfiles[name] = (e.target as HTMLSelectElement).value),
+          },
+          h('option', { value: '' }, 'My default AWS sign-in'),
+          ...awsProfiles.map((p) => h('option', { value: p.name }, p.name)),
+        ),
+      ),
+    ),
+  )
+}
+
 function closeSheet() {
   S.sheet = null
   renderSheet()
@@ -1865,7 +2080,8 @@ function closeSheet() {
 function renderSheet() {
   document.getElementById('sheet')?.remove()
   if (!S.sheet) return
-  const body = S.sheet === 'settings' ? settingsSheet() : importSheet()
+  const body =
+    S.sheet === 'settings' ? settingsSheet() : S.sheet === 'export' ? exportSheet() : importSheet()
   const backdrop = h(
     'div',
     {
@@ -1903,7 +2119,15 @@ function importSheet() {
   btn.addEventListener('click', async () => {
     const chosen = list.filter((t) => S.importChecked.has(t.id))
     try {
-      const n = await API.ImportTunnels(chosen, S.importPrivate, S.importSource === 'securepipes')
+      const n =
+        S.importSource === 'file'
+          ? await API.ImportTunnelFile({
+              ids: chosen.map((t) => t.id),
+              user: S.fileUser,
+              profiles: S.fileProfiles,
+              makePrivate: S.importPrivate,
+            })
+          : await API.ImportTunnels(chosen, S.importPrivate, S.importSource === 'securepipes')
       closeSheet()
       await refresh()
       showToast(`Imported ${n} tunnel${n === 1 ? '' : 's'}. They're off until you turn them on.`)
@@ -1912,10 +2136,14 @@ function importSheet() {
     }
   })
   updateBtn()
+  const plural = `${list.length} tunnel${list.length === 1 ? '' : 's'}`
   const title =
     S.importSource === 'securepipes'
-      ? `Import ${list.length} tunnels from Secure Pipes`
-      : `Import ${list.length} tunnels from your SSH config`
+      ? `Import ${plural} from Secure Pipes`
+      : S.importSource === 'file'
+        ? `Import ${plural} from a file`
+        : `Import ${plural} from your SSH config`
+  const fp = S.importSource === 'file' ? S.filePreview : null
   return h(
     'div',
     { class: 'sheet', role: 'dialog', 'aria-label': title },
@@ -1950,7 +2178,11 @@ function importSheet() {
                   },
                 }),
                 h('span', { class: 'nm' }, t.name),
-                h('span', { class: 'sub' }, `${t.localPort} → ${t.sshHost}`),
+                h(
+                  'span',
+                  { class: 'sub' },
+                  `${t.localPort} → ${t.transport === 'ssm' ? t.ssmTarget : t.sshHost}`,
+                ),
               ),
             ),
           )
@@ -1959,9 +2191,16 @@ function importSheet() {
             { class: 'muted' },
             p.existing ? 'Everything here is already imported.' : 'Nothing to import.',
           ),
+      fp ? fileOptions(fp) : null,
       h(
         'div',
         { class: 'notes' },
+        ...(fp?.clashes ?? []).map((c) =>
+          h('div', { class: 'note-row' }, h('span', { style: 'width:13px' }), `Port ${c}`),
+        ),
+        ...(fp?.skipped ?? []).map((c) =>
+          h('div', { class: 'note-row' }, icon(icons.warn), `Skipped ${c}`),
+        ),
         exposed.length
           ? h(
               'div',
@@ -2152,6 +2391,14 @@ function settingsSheet() {
             ? h('button', { onclick: () => openImport('securepipes') }, 'Import from Secure Pipes…')
             : null,
           h('button', { onclick: () => openImport('sshconfig') }, 'Import from SSH config…'),
+          h('button', { onclick: () => openFileImport() }, 'Import from a file…'),
+        ),
+
+        h('h4', {}, 'Share'),
+        h(
+          'div',
+          { class: 'col' },
+          h('button', { onclick: () => openExport() }, 'Export tunnels for a colleague…'),
         ),
 
         h('h4', {}, 'Help'),
@@ -2234,6 +2481,21 @@ Events.On('pw:select', (ev: { data: unknown }) => {
 })
 Events.On('pw:settings', () => openSheet('settings'))
 Events.On('pw:new', () => startNew())
+// Drop a .pipewrench file anywhere on the window to import it.
+window.addEventListener('dragover', (e) => {
+  if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
+})
+window.addEventListener('drop', async (e) => {
+  const f = e.dataTransfer?.files?.[0]
+  if (!f) return
+  e.preventDefault()
+  if (!f.name.toLowerCase().endsWith('.pipewrench')) {
+    showToast('Drop a .pipewrench file to import tunnels.')
+    return
+  }
+  await openFileImport(await f.text())
+})
+
 Events.On('pw:awsSignIn', (ev: { data: unknown }) => {
   const d = (Array.isArray(ev.data) ? ev.data[0] : ev.data) as { profile: string; error: string }
   awsSignIn = null

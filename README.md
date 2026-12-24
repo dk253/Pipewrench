@@ -352,6 +352,44 @@ PipeWrench fills in the form (`-L local:host:port`). Hosts from your
 
 ---
 
+## Sharing tunnels with colleagues
+
+Set tunnels up once and send them to your team as a file.
+
+**To share:** click **Share…** at the bottom of the tunnel list (or **Settings →
+Export tunnels for a colleague…**). Tick the tunnels to include (ticking a server
+ticks all its tunnels), then **Export**. You get a `.pipewrench` file to send by
+chat or email.
+
+- **Include sign-in names** is on by default, for teams that share logins such
+  as `ubuntu`. Turn it off if everyone signs in as themselves.
+- **Never included:** passwords, passphrases, key files, AWS credentials, and
+  personal settings such as *Turn on when PipeWrench starts*.
+
+**To import:** drop the file onto the PipeWrench window, or use **Settings →
+Import from a file…**. You see what's inside before anything changes:
+
+- Untick anything you don't want.
+- If the file has no usernames, enter yours once.
+- If a tunnel uses an AWS profile you don't have, pick one of yours (or your
+  default AWS sign-in).
+- Tunnels that asked to be open to the network are made private unless you
+  untick **Make them private**.
+- Tunnels arrive **off**. Importing the same file again skips the ones you
+  already have.
+
+Works between Mac and Windows in either direction. From the command line:
+
+```sh
+$PW ctl export "Staging MySQL" "Dev Redis" -o team        # writes team.pipewrench
+$PW ctl import team.pipewrench --dry-run                   # see what it would do
+$PW ctl import team.pipewrench --user alex --profile team-dev=my-profile
+```
+
+`ctl import` makes tunnels private unless you add `--allow-lan`.
+
+---
+
 ## Using it with Claude
 
 PipeWrench includes an MCP server. Once connected, you can ask Claude things

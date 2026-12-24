@@ -208,6 +208,11 @@ Import 14 tunnels from Secure Pipes
 - Unsupported features (proxy, hostname script, Bonjour) are listed per tunnel only if they were actually enabled.
 - The button label carries the count, so the user knows exactly what will happen.
 
+### 2.8a Sharing tunnels (export and import a file)
+See docs/SHARE-PLAN.md.
+- **Share…** sits at the bottom of the sidebar, and **Export tunnels for a colleague…** is in Settings. The sheet groups tunnels by server: a server checkbox selects its tunnels, and only the tunnel you're viewing starts ticked. It also has **Include sign-in names** (on), and a line saying what's never included. The button says **Export N Tunnels…** and opens the Save dialog.
+- **Import from a file…** is in Settings and the empty state; you can also drop a `.pipewrench` file on the window. It reuses the import preview (§2.8). Files add **Your username on these servers** (only if names are missing), one AWS profile picker per profile the importer doesn't have, and port-clash notes. **Make them private** starts ticked, because the file came from someone else.
+
 ### 2.9 Copy and voice
 - Verbs: **Turn On / Turn Off** (not Connect/Disconnect, Start/Stop, Enable). Nouns: **tunnel**, **server**, **service**.
 - State sentences are short and in the present tense, and say what we're doing about it ("We'll keep trying"). Never blame the user.

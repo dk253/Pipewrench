@@ -956,3 +956,42 @@ button.icon-btn {
   border: 1px solid var(--line);
   line-height: 15px;
 }
+
+/* Share sheet: group rows select a whole server; tunnels are indented. */
+.import-list label.group-pick {
+  background: var(--bg-2, rgba(127, 127, 127, 0.06));
+  font-weight: 600;
+}
+.import-list label.group-pick .tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--text-3);
+}
+.import-list label.indent {
+  padding-left: 32px;
+}
+.file-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 14px 0 4px;
+}
+.file-opts .opt {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  text-align: left;
+}
+.file-opts .opt span {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.file-opts .opt input,
+.file-opts .opt select {
+  width: 100%;
+  max-width: 360px;
+}

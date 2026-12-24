@@ -385,6 +385,16 @@ func ExpandHome(p string) string {
 	return p
 }
 
+// FindID returns the index of a connection by ID only.
+func (f *File) FindID(id string) int {
+	for i, c := range f.Connections {
+		if c.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
 // Find returns the index of a connection by ID or exact (case-insensitive) name.
 func (f *File) Find(idOrName string) int {
 	for i, c := range f.Connections {

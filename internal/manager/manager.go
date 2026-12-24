@@ -29,7 +29,6 @@ import (
 	"github.com/dk253/pipewrench/internal/tunnel"
 )
 
-// Version is the app version, set at build time.
 // Version is set at build time from the release tag (-ldflags -X).
 var Version = "0.0.0-dev"
 
@@ -822,7 +821,7 @@ func (m *Manager) PreviewSecurePipes() (ImportPreview, error) {
 	p := ImportPreview{Warnings: res.Warnings, Skipped: res.Skipped}
 	m.mu.Lock()
 	for _, c := range res.Connections {
-		if m.cfg.Find(c.ID) >= 0 {
+		if m.cfg.FindID(c.ID) >= 0 {
 			p.Existing++
 			continue
 		}
@@ -840,7 +839,7 @@ func (m *Manager) ImportTunnels(conns []config.Connection, makePrivate, fromSecu
 	for _, c := range conns {
 		c.Trim()
 		c.ApplyDefaults()
-		if m.cfg.Find(c.ID) >= 0 {
+		if m.cfg.FindID(c.ID) >= 0 {
 			continue
 		}
 		if makePrivate && c.IsLANExposed() {

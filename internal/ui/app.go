@@ -30,6 +30,10 @@ import (
 
 // Shell is the running GUI.
 type Shell struct {
+	// pendingFile is the .pipewrench file being previewed for import.
+	pendingMu   sync.Mutex
+	pendingFile []byte
+
 	m           *manager.Manager
 	app         *application.App
 	tray        *application.SystemTray
