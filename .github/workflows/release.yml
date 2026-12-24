@@ -53,7 +53,9 @@ jobs:
             msgs=$(git log --format=%B)
           fi
           bump="$BUMP"
-          if grep -q '#major' <<<"$msgs"; then bump=major; elif grep -q '#minor' <<<"$msgs" && [ "$bump" = patch ]; then bump=minor; fi
+          # Only a standalone word counts, so prose like "#minor/#major" doesn't.
+          if grep -qE '(^|[[:space:]])#major([[:space:]]|$)' <<<"$msgs"; then bump=major
+          elif grep -qE '(^|[[:space:]])#minor([[:space:]]|$)' <<<"$msgs" && [ "$bump" = patch ]; then bump=minor; fi
           IFS=. read -r ma mi pa <<<"${last#v}"
           case "$bump" in
             major) ma=$((ma+1)); mi=0; pa=0 ;;
