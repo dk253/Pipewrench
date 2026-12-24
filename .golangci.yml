@@ -26,6 +26,8 @@ linters:
         - name: exported
           disabled: true # internal packages; don't force doc comments on everything
   exclusions:
+    paths:
+      - internal/ssmproto/internal/ # vendored AWS session-manager-plugin code (see internal/ssmproto/UPSTREAM.md)
     rules:
       - path: _test\.go
         linters: [gosec, noctx, unparam, errcheck]
@@ -33,6 +35,9 @@ formatters:
   enable:
     - gofumpt
     - goimports
+  exclusions:
+    paths:
+      - internal/ssmproto/internal/
   settings:
     goimports:
       local-prefixes: [github.com/dk253/pipewrench]
