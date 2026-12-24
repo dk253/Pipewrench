@@ -219,6 +219,24 @@ func (s *Shell) sendNotification(n manager.Notification) {
 
 // --- tray menu ---
 
+// stateDot is a colour dot for a tray menu row, so open tunnels stand out.
+// Emoji rather than menu-item images: Wails' NSMenuItem images don't show in
+// the macOS status menu, and emoji render in colour on every platform.
+func stateDot(s tunnel.State) string {
+	switch s {
+	case tunnel.StateConnected:
+		return "🟢"
+	case tunnel.StateConnecting, tunnel.StateReconnecting, tunnel.StateDegraded:
+		return "🟡"
+	case tunnel.StateNeedsYou:
+		return "🟠"
+	case tunnel.StateProblem:
+		return "🔴"
+	default:
+		return "⚪"
+	}
+}
+
 // caption is the second, indented line shown under an "on" tunnel.
 func caption(v manager.TunnelView) (text string, actionable bool) {
 	st := v.Status
@@ -303,7 +321,7 @@ func (s *Shell) rebuildMenu(force bool) {
 		if !v.On {
 			state = tunnel.StateOff
 		}
-		item := menu.Add(v.Config.Name).SetBitmap(StateGlyph(state))
+		item := menu.Add(stateDot(state) + "  " + v.Config.Name)
 		item.OnClick(func(*application.Context) { _ = s.m.Toggle(v.Config.ID) })
 		if cap, actionable := caption(v); cap != "" {
 			ci := menu.Add("      " + cap)

@@ -55,7 +55,7 @@ A native menu, not a custom popover: it's conventional, accessible, and behaves 
   Settings…                     ⌘,
   Quit PipeWrench               ⌘Q
 ```
-- **Row = glyph + name**, sorted alphabetically and never reordered by state (preserves spatial memory).
+- **Row = colour dot + name** (🟢 open, 🟡 connecting/retrying, 🟠 needs you, 🔴 problem, ⚪ off; emoji because menu-item images don't render in the macOS status menu), sorted alphabetically and never reordered by state (preserves spatial memory).
 - **Caption line** (a disabled, indented item) appears **only when the tunnel is on**. Connected rows show the address to point your client at. Problem rows show the cause. Off rows stay single-line and quiet, so live and broken tunnels stand out without reading.
 - **One click does the obvious next thing:**
   - Off: turn on.

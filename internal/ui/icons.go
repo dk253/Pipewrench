@@ -7,8 +7,6 @@ import (
 	"image/png"
 	"math"
 	"sync"
-
-	"github.com/dk253/pipewrench/internal/tunnel"
 )
 
 // Icons are drawn in code (supersampled for anti-aliasing) so there are no
@@ -80,13 +78,6 @@ func circle(cx, cy, r float64) func(x, y float64) bool {
 	return func(x, y float64) bool { return (x-cx)*(x-cx)+(y-cy)*(y-cy) <= r*r }
 }
 
-func ring(cx, cy, r, w float64) func(x, y float64) bool {
-	return func(x, y float64) bool {
-		d := math.Hypot(x-cx, y-cy)
-		return d <= r && d >= r-w
-	}
-}
-
 func rect(x0, y0, x1, y1 float64) func(x, y float64) bool {
 	return func(x, y float64) bool { return x >= x0 && x <= x1 && y >= y0 && y <= y1 }
 }
@@ -102,73 +93,10 @@ func roundRect(x0, y0, x1, y1, r float64) func(x, y float64) bool {
 	}
 }
 
-func line(x0, y0, x1, y1, w float64) func(x, y float64) bool {
-	return func(x, y float64) bool {
-		dx, dy := x1-x0, y1-y0
-		l2 := dx*dx + dy*dy
-		t := ((x-x0)*dx + (y-y0)*dy) / l2
-		t = math.Max(0, math.Min(1, t))
-		px, py := x0+t*dx, y0+t*dy
-		return math.Hypot(x-px, y-py) <= w/2
-	}
-}
-
 var (
-	cGreen = color.NRGBA{0x2f, 0xa8, 0x4f, 0xff}
-	cAmber = color.NRGBA{0xe8, 0xa1, 0x17, 0xff}
-	cRed   = color.NRGBA{0xd9, 0x3b, 0x30, 0xff}
-	cGrey  = color.NRGBA{0x8e, 0x8e, 0x93, 0xff}
-	cBlue  = color.NRGBA{0x6e, 0x8f, 0xb8, 0xff}
 	cWhite = color.NRGBA{0xff, 0xff, 0xff, 0xff}
 	cBlack = color.NRGBA{0x00, 0x00, 0x00, 0xff}
 )
-
-var (
-	glyphOnce  sync.Once
-	glyphCache map[tunnel.State][]byte
-)
-
-// StateGlyph returns a 32x32 PNG (16pt @2x) for a state.
-//
-//	off ○  connecting ◌  connected ●  reconnecting/degraded ◐  needs you !  problem ✕
-func StateGlyph(s tunnel.State) []byte {
-	glyphOnce.Do(func() {
-		glyphCache = map[tunnel.State][]byte{}
-		const n = 32
-		mk := func(draw func(c *canvas)) []byte {
-			c := newCanvas(n, n)
-			draw(c)
-			return c.png()
-		}
-		glyphCache[tunnel.StateOff] = mk(func(c *canvas) { c.fill(cGrey, ring(16, 16, 9, 2.4)) })
-		glyphCache[tunnel.StateConnecting] = mk(func(c *canvas) {
-			c.fill(cBlue, ring(16, 16, 9, 2.4))
-			c.fill(cBlue, circle(16, 16, 3))
-		})
-		glyphCache[tunnel.StateConnected] = mk(func(c *canvas) { c.fill(cGreen, circle(16, 16, 9)) })
-		half := mk(func(c *canvas) {
-			c.fill(cAmber, ring(16, 16, 9, 2.4))
-			in := circle(16, 16, 9)
-			c.fill(cAmber, func(x, y float64) bool { return x <= 16 && in(x, y) })
-		})
-		glyphCache[tunnel.StateReconnecting] = half
-		glyphCache[tunnel.StateDegraded] = half
-		glyphCache[tunnel.StateNeedsYou] = mk(func(c *canvas) {
-			c.fill(cAmber, circle(16, 16, 10))
-			c.fill(cWhite, roundRect(14.6, 9, 17.4, 18.5, 1.4))
-			c.fill(cWhite, circle(16, 22.2, 1.7))
-		})
-		glyphCache[tunnel.StateProblem] = mk(func(c *canvas) {
-			c.fill(cRed, circle(16, 16, 10))
-			c.fill(cWhite, line(12, 12, 20, 20, 2.6))
-			c.fill(cWhite, line(20, 12, 12, 20, 2.6))
-		})
-	})
-	if b, ok := glyphCache[s]; ok {
-		return b
-	}
-	return glyphCache[tunnel.StateOff]
-}
 
 // Tray icon states.
 const (

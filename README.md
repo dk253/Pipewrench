@@ -118,7 +118,8 @@ it into `ctl add` (see [Command line](#command-line)).
 
 **Turning tunnels on and off**
 - Click a tunnel in the menu bar (macOS) or tray menu (Windows) to turn it on
-  or off.
+  or off. Each one has a dot: 🟢 open, 🟡 connecting or retrying,
+  🟠 needs you, 🔴 problem, ⚪ off.
 - In the window, use the switch at the top right, or double-click the row in
   the list.
 
