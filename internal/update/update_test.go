@@ -215,29 +215,8 @@ func TestEligible(t *testing.T) {
 	old := GOOS
 	t.Cleanup(func() { GOOS = old })
 	none := func(string) string { return "" }
-	GOOS = "darwin"
-	home := "/Users/u"
-	exe := "/Applications/PipeWrench.app/Contents/MacOS/PipeWrench"
-	if ok, why := Eligible("1.2.0", exe, none, home, ""); !ok {
-		t.Fatalf("installed copy not eligible: %s", why)
-	}
-	if ok, _ := Eligible("1.2.0", home+"/Applications/PipeWrench.app/Contents/MacOS/PipeWrench", none, home, ""); !ok {
-		t.Fatal("~/Applications not eligible")
-	}
-	for name, c := range map[string]struct {
-		v, exe string
-		env    map[string]string
-	}{
-		"dev":      {"0.0.0-dev", exe, nil},
-		"bin":      {"1.2.0", "/src/bin/PipeWrench.app/Contents/MacOS/PipeWrench", nil},
-		"no app":   {"1.2.0", "/usr/local/bin/PipeWrench", nil},
-		"data dir": {"1.2.0", exe, map[string]string{"PIPEWRENCH_DATA_DIR": "/tmp/x"}},
-		"opt out":  {"1.2.0", exe, map[string]string{"PIPEWRENCH_NO_UPDATE": "1"}},
-	} {
-		env := func(k string) string { return c.env[k] }
-		if ok, _ := Eligible(c.v, c.exe, env, home, ""); ok {
-			t.Errorf("%s: eligible", name)
-		}
+	if runtime.GOOS != "windows" { // macOS paths don't survive Windows filepath
+		eligibleDarwin(t, none)
 	}
 	GOOS = "windows"
 	lad := filepath.Join("C:", "Users", "u", "AppData", "Local")
@@ -372,6 +351,34 @@ func TestWindowsHelperScript(t *testing.T) {
 	} {
 		if !strings.Contains(WindowsHelper, want) {
 			t.Errorf("helper missing %q", want)
+		}
+	}
+}
+
+func eligibleDarwin(t *testing.T, none func(string) string) {
+	t.Helper()
+	GOOS = "darwin"
+	home := "/Users/u"
+	exe := "/Applications/PipeWrench.app/Contents/MacOS/PipeWrench"
+	if ok, why := Eligible("1.2.0", exe, none, home, ""); !ok {
+		t.Fatalf("installed copy not eligible: %s", why)
+	}
+	if ok, _ := Eligible("1.2.0", home+"/Applications/PipeWrench.app/Contents/MacOS/PipeWrench", none, home, ""); !ok {
+		t.Fatal("~/Applications not eligible")
+	}
+	for name, c := range map[string]struct {
+		v, exe string
+		env    map[string]string
+	}{
+		"dev":      {"0.0.0-dev", exe, nil},
+		"bin":      {"1.2.0", "/src/bin/PipeWrench.app/Contents/MacOS/PipeWrench", nil},
+		"no app":   {"1.2.0", "/usr/local/bin/PipeWrench", nil},
+		"data dir": {"1.2.0", exe, map[string]string{"PIPEWRENCH_DATA_DIR": "/tmp/x"}},
+		"opt out":  {"1.2.0", exe, map[string]string{"PIPEWRENCH_NO_UPDATE": "1"}},
+	} {
+		env := func(k string) string { return c.env[k] }
+		if ok, _ := Eligible(c.v, c.exe, env, home, ""); ok {
+			t.Errorf("%s: eligible", name)
 		}
 	}
 }
