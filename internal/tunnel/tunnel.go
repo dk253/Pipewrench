@@ -357,6 +357,7 @@ func (t *tunnelRunner) setDegraded(msg string, err error) {
 func (t *tunnelRunner) status() Status {
 	t.mu.Lock()
 	prob, probMsg, degraded, since := t.problem, t.probMsg, t.degraded, t.since
+	listening := len(t.listeners) > 0
 	t.mu.Unlock()
 	ss := t.up.snapshot()
 	st := Status{
@@ -366,6 +367,9 @@ func (t *tunnelRunner) status() Status {
 	switch {
 	case prob != nil:
 		st.State, st.Message, st.Problem, st.Since = StateProblem, probMsg, prob, since
+	case ss.state == StateConnected && !listening:
+		// Never say "connected" before the local port accepts connections.
+		st.State, st.Message, st.Since = StateConnecting, "Opening "+t.cfg.LocalAddress()+"…", ss.since
 	case ss.state == StateConnected && degraded != "":
 		st.State, st.Message, st.Since = StateDegraded, degraded, ss.since
 	case ss.state == StateConnected:
