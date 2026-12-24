@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="PipeWrench">
+  <title>PipeWrench</title>
+  <rect width="48" height="48" rx="11" fill="#0d1b2e"/>
+  <circle cx="24" cy="24" r="11.5" fill="#e8563a"/>
+  <path d="M24 24 L38 38" stroke="#e8563a" stroke-width="7.5" stroke-linecap="round"/>
+  <rect x="19.75" y="11" width="8.5" height="13" fill="#0d1b2e"/>
+  <g fill="#ffffff">
+    <rect x="9" y="20.25" width="30" height="7.5"/>
+    <rect x="6" y="16.5" width="5.5" height="15" rx="1.5"/>
+    <rect x="36.5" y="16.5" width="5.5" height="15" rx="1.5"/>
+  </g>
+</svg>

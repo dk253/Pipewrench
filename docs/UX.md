@@ -123,6 +123,30 @@ Labels follow the data's path from the server to your machine, in plain words:
 - **Validation is inline and calm:** show it on blur, not while typing, with no red until a field is left invalid. Port clashes with *saved* tunnels are just a note ("Also used by Dev RabbitMQ; only one can be on at a time"), not an error.
 - **After the first save of a new tunnel**, the toggle sits right there, unchanged. The primary button becomes **Save & Turn On**, the expected next step.
 
+### 2.4a AWS Session Manager tunnels (added 2026-12-24, SSM-PLAN.md)
+
+- The form gains one row under Name: **Connect through: [SSH server | AWS Session Manager]**, a
+  segmented control. SSH keeps every field above. AWS replaces *Server / Sign in* with:
+  - **Target**: `i-0123…` or `tag:Name=my-runner`. Hint: "The instance to go through. With tag:Name=…
+    PipeWrench finds it by name, so a replaced instance just works."
+  - **AWS sign-in**: profile (autocomplete from `~/.aws/config` names; shows region and "SSO") plus a
+    region field whose placeholder is the profile's region. Hint: "PipeWrench never stores AWS credentials."
+  - **Service** (not "Service on the server"): no `localhost` default. Hint: "As seen from the target
+    instance, e.g. a private database endpoint." Switching to AWS clears a `localhost` remote host.
+- **List/tray:** SSM tunnels group under their target label with a small **AWS** tag. Each SSM tunnel
+  has its own session, so the group header shows no shared status or reason.
+- **States** use the same vocabulary. New fixes:
+  - *Needs you: "Sign in to AWS for profile X"* → **Sign in to AWS** (browser device flow; the status
+    shows the code to check) and **Copy command instead** (`aws sso login --profile X`). Recovers by
+    itself within 30 s either way.
+  - *Needs you: region* → **Choose a Region** (focuses the field).
+  - *Needs you: MFA* → plain explanation + **Try Again** (MFA prompts are backlog).
+  - *Problem: "AWS won't let you start a session on X (needs ssm:StartSession)"* → explanation + **Try Again**;
+    rechecks every minute.
+  - *Problem: "N running instances are named X"* → **Use an Instance ID** (focuses Target).
+  - *Degraded* for an old SSM Agent: "X's SSM Agent allows only one connection at a time; update the agent."
+- No new windows, no Settings additions (no plugin to locate; the protocol is built in).
+
 ### 2.5 States: one vocabulary, everywhere (tray, window, notifications, MCP)
 Glyphs differ by **shape**, not only colour (for colour-blind users and monochrome contexts).
 

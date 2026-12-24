@@ -1,35 +1,87 @@
 name: Release
 
-# Builds the macOS app and the Windows installer and attaches them to a
-# GitHub release for the given tag (created as a draft if it doesn't exist).
+# Every push to main that passes CI gets the next version tag and a published
+# release with the macOS app and Windows installer.
+#   - patch bump by default; put #minor or #major in a commit message for more
+#   - put [skip release] in the head commit message to skip
+# The version lives only in git tags: nothing is committed back to main.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
-      tag:
-        description: Release tag, e.g. v0.1.0
-        required: true
+      bump:
+        description: Version bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  draft:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    needs: ci
+    if: ${{ !contains(github.event.head_commit.message, '[skip release]') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - name: Ensure draft release exists
+        with:
+          fetch-depth: 0
+      - id: next
+        name: Work out the next version
+        env:
+          BUMP: ${{ inputs.bump || 'patch' }}
+        run: |
+          set -euo pipefail
+          if last=$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null); then
+            msgs=$(git log --format=%B "$last..HEAD")
+          else
+            last=v0.1.0   # first release line
+            msgs=$(git log --format=%B)
+          fi
+          bump="$BUMP"
+          if grep -q '#major' <<<"$msgs"; then bump=major; elif grep -q '#minor' <<<"$msgs" && [ "$bump" = patch ]; then bump=minor; fi
+          IFS=. read -r ma mi pa <<<"${last#v}"
+          case "$bump" in
+            major) ma=$((ma+1)); mi=0; pa=0 ;;
+            minor) mi=$((mi+1)); pa=0 ;;
+            *)     pa=$((pa+1)) ;;
+          esac
+          v="$ma.$mi.$pa"
+          echo "Last $last, bump $bump → v$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+      - name: Tag and draft the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.next.outputs.tag }}
         run: |
-          gh release view "${{ inputs.tag }}" >/dev/null 2>&1 || \
-            gh release create "${{ inputs.tag }}" --draft --target "${{ github.sha }}" \
-              --title "PipeWrench ${{ inputs.tag }}" --notes "See README for install instructions."
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          gh release create "$TAG" --draft --verify-tag --title "PipeWrench $TAG" --generate-notes
 
   macos:
-    needs: draft
+    needs: version
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -41,20 +93,27 @@ jobs:
           repo-token: ${{ github.token }}
       - run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
       - name: Build universal app
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           export PATH="$PATH:$(go env GOPATH)/bin"
-          task darwin:package:universal
+          scripts/set-version.sh "$VERSION"
+          task darwin:package:universal VERSION="$VERSION"
           ditto -c -k --keepParent bin/PipeWrench.app PipeWrench-macOS.zip
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ inputs.tag }}" PipeWrench-macOS.zip --clobber
+        run: gh release upload "${{ needs.version.outputs.tag }}" PipeWrench-macOS.zip --clobber
 
   windows:
-    needs: draft
+    needs: version
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -73,13 +132,26 @@ jobs:
           "$(go env GOPATH)\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - name: Build installer
         shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          which makensis
-          task windows:package ARCH=amd64 INSTALL_SCOPE=user
+          scripts/set-version.sh "$VERSION"
+          task windows:package ARCH=amd64 INSTALL_SCOPE=user VERSION="$VERSION"
           cp bin/PipeWrench-amd64-installer.exe PipeWrench-Windows-Setup.exe
           cp bin/PipeWrench.exe PipeWrench-Windows-Portable.exe
       - name: Upload
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ inputs.tag }}" PipeWrench-Windows-Setup.exe PipeWrench-Windows-Portable.exe --clobber
+        run: gh release upload "${{ needs.version.outputs.tag }}" PipeWrench-Windows-Setup.exe PipeWrench-Windows-Portable.exe --clobber
+
+  publish:
+    needs: [version, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "${{ needs.version.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --draft=false --latest

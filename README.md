@@ -1,12 +1,17 @@
 # PipeWrench
 
-A menu bar app that keeps SSH tunnels open. Turn a tunnel on and it stays on.
+A menu bar app that keeps SSH and AWS Session Manager tunnels open. Turn a
+tunnel on and it stays on.
 It reconnects after sleep, Wi-Fi changes, VPN drops and server restarts, until
 you turn it off. It runs on macOS and Windows and replaces the abandoned
 Secure Pipes.
 
 - **On means on.** Errors never switch a tunnel off. PipeWrench keeps retrying
   and tells you in plain words what it's waiting for.
+- **AWS Session Manager, nothing to install.** Reach private AWS databases and
+  caches through an EC2 instance with no SSH bastion and no inbound ports. There's
+  no AWS CLI or session-manager-plugin to install, and you can sign in to AWS SSO
+  right from the app.
 - **Brings your tunnels with you.** It imports Secure Pipes (macOS), your
   `~/.ssh/config`, or a pasted `ssh -L …` command.
 - **Secrets stay in the OS vault.** Passwords and passphrases live only in the
@@ -160,6 +165,192 @@ it into `ctl add` (see [Command line](#command-line)).
 
 ---
 
+## AWS Session Manager tunnels
+
+Use these when the private network has no SSH server you can reach, which is common
+in AWS. PipeWrench opens an [AWS Systems Manager Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html)
+port-forwarding session through an EC2 instance and forwards a local port through it,
+like `aws ssm start-session … AWS-StartPortForwardingSessionToRemoteHost` but kept
+open. It reconnects after AWS ends an idle session, after sleep, and after network
+changes.
+
+**What you need:** an AWS sign-in on your computer (an `~/.aws/config` profile with SSO,
+static keys, or a `credential_process`), and IAM permission to start sessions on the
+instance (below). **You don't need the AWS CLI or the session-manager-plugin.**
+PipeWrench includes the protocol.
+
+**Adding one:**
+1. Click **New Tunnel**, then choose **Connect through: AWS Session Manager**.
+2. **Target:** the instance ID (`i-0123456789abcdef0`), or `tag:Name=my-runner` to find
+   the running instance by its Name tag. With a tag, a replaced instance just works.
+3. **AWS sign-in:** the profile from your AWS config (blank means your default
+   credentials) and the region (blank means the profile's region).
+4. **Service:** the host and port *as seen from the instance*, e.g. a private RDS
+   endpoint and `3306`.
+5. **Open it on:** the port on your computer, e.g. `47306`. Point your app at
+   `localhost:47306`.
+
+**Signing in:** if your SSO session has expired, the tunnel shows **Sign in to AWS**.
+Click it, approve in your browser (check the code matches) and the tunnel connects
+by itself. It writes the same token cache as `aws sso login`, so the AWS CLI is signed
+in too. Prefer the terminal? Use **Copy command instead** and run
+`aws sso login --profile <name>`; the tunnel notices within 30 seconds. PipeWrench
+never stores AWS credentials. Profiles that need an MFA code aren't supported yet.
+
+**Minimum IAM permissions** for each person (replace the placeholders):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "ssm:StartSession",
+      "Resource": [
+        "arn:aws:ec2:<region>:<account-id>:instance/<instance-id>",
+        "arn:aws:ssm:<region>::document/AWS-StartPortForwardingSessionToRemoteHost"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": "ssm:TerminateSession",
+      "Resource": "arn:aws:ssm:*:*:session/${aws:userid}-*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "ec2:DescribeInstances",
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+`ec2:DescribeInstances` is only needed for `tag:Name=…` targets. If your account's Session Manager preferences turn on KMS encryption, also allow
+`kms:GenerateDataKey` on that key. The instance needs the SSM Agent running, with a
+role that lets it register with Systems Manager, and its security groups must let it
+reach the service. SSM Agent 3.0.196.0 or newer allows many connections at once;
+older agents allow one connection at a time, and PipeWrench says so.
+
+**Good to know:**
+- **Idle sessions:** AWS ends idle sessions (20 minutes by default). PipeWrench reconnects
+  straight away, so new connections work. Apps holding an old connection, like a
+  database pool, reconnect as they normally would after a drop.
+- **Testing:** `test_tunnel` (Claude) and `ctl test` report "couldn't confirm" for
+  services that wait for the client to speak first (Redis, HTTP). That means the path
+  works; it isn't an error.
+- **Redis over TLS:** ElastiCache with in-transit encryption needs your client to send
+  the real endpoint name (SNI / `servername`), because you connect to `localhost`.
+
+---
+
+## Examples
+
+Every tunnel answers three questions: **how do I get in** (an SSH server, or AWS
+Session Manager), **what service do I want** (host and port *as seen from there*),
+and **where should it appear on my computer** (a local port). The names below are
+placeholders; use your own.
+
+### 1. A database on the SSH server itself
+
+MySQL runs on `db.example.com` and only listens on that machine's localhost.
+
+| Field | Value |
+|---|---|
+| Name | `Staging MySQL` |
+| Server | `deploy@db.example.com` |
+| Service on the server | `localhost` : `3306` |
+| Open it on | `3307` |
+
+Connect your client to `localhost:3307`. Using 3307 rather than 3306 avoids a
+clash with a MySQL running on your own computer.
+
+Same thing from the command line:
+
+```sh
+echo '{"name":"Staging MySQL","sshHost":"db.example.com","sshUser":"deploy","remoteHost":"localhost","remotePort":3306,"localPort":3307}' | $PW ctl add
+```
+
+### 2. A private database behind a bastion
+
+The database (`10.0.2.15`, or a private RDS endpoint) can't be reached from the
+internet, but the bastion `bastion.example.com` can reach it.
+
+| Field | Value |
+|---|---|
+| Server | `you@bastion.example.com` |
+| Service on the server | `prod-db.cluster-abc123.us-east-2.rds.amazonaws.com` : `5432` |
+| Open it on | `5433` |
+
+The service host is resolved **by the bastion**, so private DNS names and private IPs
+work. Several tunnels through the same bastion share one SSH connection.
+
+### 3. Several services through one server
+
+Make one tunnel per service, all with the same server. They share the SSH
+connection and turn on and off independently:
+
+| Name | Service on the server | Open it on |
+|---|---|---|
+| `Dev Redis` | `redis.internal` : `6379` | `6380` |
+| `Dev RabbitMQ` | `mq.internal` : `5672` | `5673` |
+| `Dev RabbitMQ admin` | `mq.internal` : `15672` | `15673` |
+
+Open `http://localhost:15673` in a browser for the RabbitMQ admin page.
+
+### 4. A web dashboard
+
+Grafana listens on port 3000 on `monitor.example.com`.
+
+| Field | Value |
+|---|---|
+| Server | `you@monitor.example.com` |
+| Service on the server | `localhost` : `3000` |
+| Open it on | `3001` |
+
+Open `http://localhost:3001`. If the site redirects to its real hostname, sign in
+there or change its "root URL" setting; that's the site's behaviour, not the tunnel's.
+
+### 5. Through AWS Session Manager (no SSH at all)
+
+An EC2 instance named `ops-runner` has the SSM Agent and can reach a private
+database. You sign in to AWS with the profile `dev`.
+
+| Field | Value |
+|---|---|
+| Connect through | AWS Session Manager |
+| Target | `tag:Name=ops-runner` (or `i-0123456789abcdef0`) |
+| AWS sign-in | profile `dev`, region blank (uses the profile's) |
+| Service | `app-db.cluster-abc123.us-east-2.rds.amazonaws.com` : `3306` |
+| Open it on | `47306` |
+
+```sh
+echo '{"name":"Dev DB (AWS)","transport":"ssm","ssmTarget":"tag:Name=ops-runner","awsProfile":"dev","remoteHost":"app-db.cluster-abc123.us-east-2.rds.amazonaws.com","remotePort":3306,"localPort":47306}' | $PW ctl add
+```
+
+### 6. From an `ssh -L` command you already use
+
+Click **New Tunnel** and paste the command into **Have an `ssh -L` command?**:
+
+```sh
+ssh -L 3307:localhost:3306 deploy@db.example.com
+```
+
+PipeWrench fills in the form (`-L local:host:port`). Hosts from your
+`~/.ssh/config` also appear as suggestions in the Server field.
+
+### Tips
+
+- **Pick unusual local ports** (3307, 5433, 47306…) so tunnels don't collide with
+  services on your own computer or with each other.
+- **Keep one tunnel per service.** Turning one off doesn't affect the others.
+- **Always on:** set **Turn on when PipeWrench starts** on the tunnels you use daily.
+- **Let a colleague's computer use it:** choose **Everyone on my network** next
+  to **Open it on** only when you mean to; PipeWrench warns you while it's open.
+- **Not supported yet:** jump hosts (`ProxyJump` / `ProxyCommand`) and MFA codes for
+  AWS profiles. PipeWrench tells you when a host from your SSH config needs one.
+
+---
+
 ## Using it with Claude
 
 PipeWrench includes an MCP server. Once connected, you can ask Claude things
@@ -275,10 +466,14 @@ folder:
 PIPEWRENCH_DATA_DIR=/tmp/pw-test PIPEWRENCH_SOCKET=/tmp/pw-test.sock bin/PipeWrench.app/Contents/MacOS/PipeWrench
 ```
 
-**Releases.** In GitHub, go to **Actions → Release → Run workflow** and give it
-a tag such as `v0.1.0`. It builds the macOS zip and the Windows installer on
-real Macs and Windows machines and attaches them to a draft release. Publish
-the draft when you're happy.
+**Releases are automatic.** Every push to `main` that passes CI gets the next version
+tag (patch by default; `#minor` or `#major` in a commit message bumps more; `[skip release]`
+skips) and a published release with the macOS zip and Windows installer. You can also
+run **Actions → Release → Run workflow** by hand. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Design docs: [docs/PLAN.md](docs/PLAN.md), [docs/UX.md](docs/UX.md),
-[PRODUCT.md](PRODUCT.md).
+[docs/SSM-PLAN.md](docs/SSM-PLAN.md), [PRODUCT.md](PRODUCT.md).
+
+## Licence
+
+[Apache License 2.0](LICENSE). Created by Dave Kearney ([@dk253](https://github.com/dk253)); see [NOTICE](NOTICE).

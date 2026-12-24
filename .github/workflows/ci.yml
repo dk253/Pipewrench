@@ -1,9 +1,9 @@
 name: CI
 
+# Runs on pull requests, and from release.yml for every push to main.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read

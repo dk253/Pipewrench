@@ -101,6 +101,6 @@ do this instead of §4.2's plugin binary.** The rest of the plan (data model, cl
 1. **Build it in** (R1): vendor the official plugin's protocol code; no plugin binary, no token on argv. §4.2 steps 4-6
    and §9.1 are superseded.
 2. **Sign in to AWS button** (R16): SSO OIDC device flow in-app, plus a copy-command fix.
-3. **Downloads on GitHub Releases**, linked from a a public download page download page via `releases/latest/download/…`.
+3. **Downloads on GitHub Releases**, linked from a public download page via `releases/latest/download/…`.
 4. **Acceptance: dev and prod, read-only.** Prod tunnels are added switched off and only turned on briefly for the check.
 5. Builder defaults (not asked): "AWS Session Manager" naming, `tag:Key=Value` targets, unsigned builds for now.

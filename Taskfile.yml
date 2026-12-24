@@ -9,6 +9,9 @@ vars:
   APP_NAME: PipeWrench
   BIN_DIR: bin
   PACKAGE_MANAGER: npm
+  # Version comes from the latest v* tag (CI passes VERSION explicitly).
+  VERSION:
+    sh: v=$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null) && echo "${v#v}" || echo 0.0.0-dev
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
 
 tasks:
