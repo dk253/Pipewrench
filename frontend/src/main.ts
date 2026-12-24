@@ -11,6 +11,7 @@ import type {
   TunnelView,
 } from '../bindings/github.com/dk253/pipewrench/internal/manager/models.js'
 import type { Host } from '../bindings/github.com/dk253/pipewrench/internal/importer/sshconfig/models.js'
+import type { Profile as AWSProfile } from '../bindings/github.com/dk253/pipewrench/internal/awsx/models.js'
 import { icons, stateGlyph, type State } from './icons'
 
 // ---------------------------------------------------------------- helpers
@@ -107,6 +108,8 @@ const S = {
 }
 
 const LS_LAN_DISMISSED = 'pw.lanBannerDismissed'
+let awsProfiles: AWSProfile[] = []
+let awsSignIn: null | { profile: string; code: string } = null
 
 function tunnels(): TunnelView[] {
   return S.snap?.tunnels ?? []
@@ -236,10 +239,11 @@ function buildSkeleton(root: HTMLElement) {
 }
 
 function groups(list: TunnelView[]) {
-  const map = new Map<string, { label: string; items: TunnelView[] }>()
+  const map = new Map<string, { label: string; items: TunnelView[]; aws: boolean }>()
   for (const v of list) {
-    const key = v.server.toLowerCase()
-    if (!map.has(key)) map.set(key, { label: v.server, items: [] })
+    const aws = v.config.transport === 'ssm'
+    const key = (aws ? 'aws|' : '') + v.server.toLowerCase()
+    if (!map.has(key)) map.set(key, { label: v.server, items: [], aws })
     map.get(key)!.items.push(v)
   }
   return [...map.values()].sort((a, b) => a.label.localeCompare(b.label))
@@ -300,7 +304,9 @@ function renderList() {
     if (on.length) {
       const s = on[0].status
       serverState = (s.serverState || s.state) as State
-      const serverLevel = on.every((v) => v.status.message === s.message) && on.length > 1
+      // SSM tunnels each have their own session, so there's no shared
+      // server state to summarise on the header (SSM-REVIEW R9).
+      const serverLevel = !g.aws && on.every((v) => v.status.message === s.message) && on.length > 1
       if (serverLevel && ['reconnecting', 'needsYou'].includes(s.state)) {
         reason = s.message
       }
@@ -318,7 +324,8 @@ function renderList() {
           { class: 'group-head' },
           icon(icons.server),
           h('span', { class: 'label', title: g.label }, g.label),
-          on.length ? icon(stateGlyph(serverState, 10)) : null,
+          g.aws ? h('span', { class: 'tag' }, 'AWS') : null,
+          on.length && !g.aws ? icon(stateGlyph(serverState, 10)) : null,
         ),
         reason ? h('div', { class: `group-reason ${reasonClass}` }, reason) : null,
         ...g.items.map((v) => row(v, Boolean(reason))),
@@ -823,8 +830,143 @@ function fixFlow(v: TunnelView): Node[] {
     return out.filter(Boolean)
   }
 
-  // Credentials.
+  // AWS.
   const need = s.need
+  const profile = need?.keyPath || v.config.awsProfile || ''
+  const ssoCmd = `aws sso login${profile ? ` --profile ${profile}` : ''}`
+  if (need?.kind === 'awsProfile') {
+    out.push(
+      h(
+        'div',
+        { class: 'status-actions' },
+        h(
+          'button',
+          { class: 'primary', onclick: () => focusField('awsProfile') },
+          'Choose a Profile',
+        ),
+      ),
+    )
+    return out
+  }
+  const known = awsProfiles.find((p) => p.name === (profile || 'default'))
+  if (need?.kind === 'awsSignIn' && known && !known.sso) {
+    out.push(
+      h(
+        'div',
+        { class: 'status-sub' },
+        'This profile doesn’t sign in with AWS SSO. Fix its credentials (for example in a terminal), then try again.',
+      ),
+      h(
+        'div',
+        { class: 'status-actions' },
+        h('button', { onclick: () => API.Retry(id) }, 'Try Again'),
+      ),
+    )
+    return out
+  }
+  if (need?.kind === 'awsSignIn') {
+    const waiting = awsSignIn && awsSignIn.profile === (profile || 'default')
+    out.push(
+      waiting
+        ? h(
+            'div',
+            { class: 'status-sub' },
+            'Finish signing in in your browser. Check it shows the code ',
+            h('code', { class: 'mono' }, awsSignIn!.code),
+            '. The tunnel connects by itself when you’re done.',
+          )
+        : h('div', { class: 'status-sub' }, 'It connects by itself as soon as you’re signed in.'),
+      h(
+        'div',
+        { class: 'status-actions' },
+        h(
+          'button',
+          {
+            class: 'primary',
+            onclick: () =>
+              run(async () => {
+                const pr = await API.AWSSignIn(profile)
+                awsSignIn = { profile: pr.profile, code: pr.userCode }
+              }),
+          },
+          waiting ? 'Open Sign-In Again' : 'Sign in to AWS',
+        ),
+        h(
+          'button',
+          {
+            class: 'link',
+            onclick: () => {
+              API.CopyText(ssoCmd)
+              showToast(`Copied ${ssoCmd}`)
+            },
+          },
+          'Copy command instead',
+        ),
+      ),
+    )
+    return out
+  }
+  if (need?.kind === 'awsMFA') {
+    out.push(
+      h(
+        'div',
+        { class: 'status-sub' },
+        'PipeWrench can’t ask for MFA codes yet. Sign in for this profile in a terminal, or use a profile that signs in with SSO.',
+      ),
+      h(
+        'div',
+        { class: 'status-actions' },
+        h('button', { onclick: () => API.Retry(id) }, 'Try Again'),
+      ),
+    )
+    return out
+  }
+  if (need?.kind === 'awsRegion') {
+    out.push(
+      h(
+        'div',
+        { class: 'status-actions' },
+        h(
+          'button',
+          { class: 'primary', onclick: () => focusField('awsRegion') },
+          'Choose a Region',
+        ),
+      ),
+    )
+    return out
+  }
+  if (s.problem?.kind === 'awsDenied') {
+    out.push(
+      h(
+        'div',
+        { class: 'status-sub' },
+        'Ask whoever manages your AWS account for Session Manager access to this instance. PipeWrench checks again every minute.',
+      ),
+      h(
+        'div',
+        { class: 'status-actions' },
+        h('button', { onclick: () => API.Retry(id) }, 'Try Again'),
+      ),
+    )
+    return out
+  }
+  if (s.problem?.kind === 'ssmAmbiguous') {
+    out.push(
+      h(
+        'div',
+        { class: 'status-actions' },
+        h(
+          'button',
+          { class: 'primary', onclick: () => focusField('ssmTarget') },
+          'Use an Instance ID',
+        ),
+        h('button', { onclick: () => API.Retry(id) }, 'Try Again'),
+      ),
+    )
+    return out
+  }
+
+  // Credentials.
   if (need?.kind === 'passphrase') {
     const inp = h('input', {
       type: 'password',
@@ -1106,7 +1248,15 @@ function parseServer(s: string) {
 function autoName() {
   const c = S.draft!
   if (S.nameTouched || !S.isNew) return
-  const short = /^\d+\.\d+\.\d+\.\d+$/.test(c.sshHost) ? c.sshHost : (c.sshHost || '').split('.')[0]
+  const ssmLabel = (c.ssmTarget || '').startsWith('tag:')
+    ? (c.ssmTarget || '').split('=').slice(1).join('=')
+    : c.ssmTarget || ''
+  const short =
+    c.transport === 'ssm'
+      ? ssmLabel
+      : /^\d+\.\d+\.\d+\.\d+$/.test(c.sshHost)
+        ? c.sshHost
+        : (c.sshHost || '').split('.')[0]
   const svc = presetName(c.remotePort) || (c.remotePort ? String(c.remotePort) : '')
   c.name = [short ? short[0].toUpperCase() + short.slice(1) : '', svc].filter(Boolean).join(' ')
   const nameInput = document.querySelector<HTMLInputElement>('[data-field="name"]')
@@ -1322,6 +1472,119 @@ function buildForm(): HTMLElement {
     'aria-label': 'Local port',
   })
 
+  const isSSM = c.transport === 'ssm'
+  const setTransport = (t: string) => {
+    if ((t === 'ssm') === isSSM) return
+    c.transport = t === 'ssm' ? 'ssm' : ''
+    // "localhost" as seen from an AWS instance is rarely what's meant.
+    if (c.transport === 'ssm' && c.remoteHost === 'localhost') c.remoteHost = ''
+    if (!c.transport && !c.remoteHost) c.remoteHost = 'localhost'
+    S.dirty = true
+    render(true)
+    focusField(c.transport === 'ssm' ? 'ssmTarget' : 'server')
+  }
+  const seg = (val: string, label: string) =>
+    h(
+      'label',
+      { class: 'seg-opt' },
+      h('input', {
+        type: 'radio',
+        name: 'transport',
+        value: val,
+        checked: (val === 'ssm') === isSSM,
+        onchange: () => setTransport(val),
+      }),
+      h('span', {}, label),
+    )
+  const transport = h(
+    'div',
+    { class: 'segmented', role: 'radiogroup', 'aria-label': 'Connect through' },
+    seg('ssh', 'SSH server'),
+    seg('ssm', 'AWS Session Manager'),
+  )
+
+  const profilesList = h(
+    'datalist',
+    { id: 'aws-profiles' },
+    ...awsProfiles.map((p) =>
+      h('option', { value: p.name }, [p.region, p.sso ? 'SSO' : ''].filter(Boolean).join(' · ')),
+    ),
+  )
+  const profileRegion = () =>
+    awsProfiles.find((p) => p.name === (c.awsProfile || 'default'))?.region
+  const region = inp(
+    'awsRegion',
+    {
+      class: 'region',
+      value: c.awsRegion ?? '',
+      placeholder: profileRegion() || 'us-east-1',
+      'aria-label': 'AWS region',
+    },
+    (val) => (c.awsRegion = val.trim()),
+  )
+  const ssmFields: Node[] = isSSM
+    ? [
+        h('label', { for: 'f-target' }, 'Target'),
+        h(
+          'div',
+          {},
+          inp(
+            'ssmTarget',
+            {
+              id: 'f-target',
+              class: 'grow',
+              style: 'width:100%',
+              value: c.ssmTarget ?? '',
+              placeholder: 'i-0123456789abcdef0 or tag:Name=my-runner',
+              'aria-label': 'Target instance',
+            },
+            (val) => {
+              c.ssmTarget = val.trim()
+              autoName()
+            },
+          ),
+          h(
+            'div',
+            { class: 'hint' },
+            'The instance to go through. With tag:Name=… PipeWrench finds it by name, so a replaced instance just works.',
+          ),
+          fieldErr('ssmTarget'),
+        ),
+        h('label', { for: 'f-profile' }, 'AWS sign-in'),
+        h(
+          'div',
+          {},
+          h(
+            'div',
+            { class: 'field-row' },
+            inp(
+              'awsProfile',
+              {
+                id: 'f-profile',
+                class: 'grow',
+                value: c.awsProfile ?? '',
+                placeholder: 'default',
+                list: 'aws-profiles',
+                'aria-label': 'AWS profile',
+              },
+              (val) => {
+                c.awsProfile = val.trim()
+                region.placeholder = profileRegion() || 'us-east-1'
+              },
+            ),
+            region,
+          ),
+          h(
+            'div',
+            { class: 'hint' },
+            'A profile from your AWS config, and its region. PipeWrench never stores AWS credentials.',
+          ),
+          fieldErr('awsProfile'),
+          fieldErr('awsRegion'),
+        ),
+      ]
+    : []
+
   const v = current()
   const sharedNote = v?.sharesPortWith?.length
     ? h(
@@ -1336,6 +1599,7 @@ function buildForm(): HTMLElement {
     { class: 'form' },
     hostsList,
     portsList,
+    profilesList,
     h('label', { for: 'f-name' }, 'Name'),
     h(
       'div',
@@ -1357,20 +1621,25 @@ function buildForm(): HTMLElement {
       ),
       fieldErr('name'),
     ),
-    h('label', {}, 'Server'),
-    h(
-      'div',
-      {},
-      h('div', { class: 'field-row' }, server),
-      jumpNote,
-      fieldErr('sshHost'),
-      fieldErr('sshUser'),
-      fieldErr('sshPort'),
-      h('div', { class: 'field-row', style: 'margin-top:8px' }, auth),
-      h('div', { style: 'margin-top:8px' }, keyRow),
-      fieldErr('identityFile'),
-    ),
-    h('label', {}, 'Service on', h('br'), 'the server'),
+    h('label', {}, 'Connect through'),
+    h('div', {}, transport, fieldErr('transport')),
+    ...ssmFields,
+    isSSM ? null : h('label', {}, 'Server'),
+    isSSM
+      ? null
+      : h(
+          'div',
+          {},
+          h('div', { class: 'field-row' }, server),
+          jumpNote,
+          fieldErr('sshHost'),
+          fieldErr('sshUser'),
+          fieldErr('sshPort'),
+          h('div', { class: 'field-row', style: 'margin-top:8px' }, auth),
+          h('div', { style: 'margin-top:8px' }, keyRow),
+          fieldErr('identityFile'),
+        ),
+    isSSM ? h('label', {}, 'Service') : h('label', {}, 'Service on', h('br'), 'the server'),
     h(
       'div',
       {},
@@ -1382,7 +1651,7 @@ function buildForm(): HTMLElement {
           {
             class: 'grow',
             value: c.remoteHost,
-            placeholder: 'localhost',
+            placeholder: isSSM ? 'db.internal.example.com' : 'localhost',
             'aria-label': 'Service host',
           },
           (val) => (c.remoteHost = val),
@@ -1391,7 +1660,13 @@ function buildForm(): HTMLElement {
         remotePort,
         svcName,
       ),
-      h('div', { class: 'hint' }, 'As seen from the server. Usually localhost.'),
+      h(
+        'div',
+        { class: 'hint' },
+        isSSM
+          ? 'As seen from the target instance, e.g. a private database endpoint.'
+          : 'As seen from the server. Usually localhost.',
+      ),
       fieldErr('remoteHost'),
       fieldErr('remotePort'),
     ),
@@ -1959,6 +2234,12 @@ Events.On('pw:select', (ev: { data: unknown }) => {
 })
 Events.On('pw:settings', () => openSheet('settings'))
 Events.On('pw:new', () => startNew())
+Events.On('pw:awsSignIn', (ev: { data: unknown }) => {
+  const d = (Array.isArray(ev.data) ? ev.data[0] : ev.data) as { profile: string; error: string }
+  awsSignIn = null
+  showToast(d.error ? d.error : `Signed in to AWS (${d.profile}).`)
+  refresh()
+})
 
 // Keep countdowns and "connected for" fresh without rebuilding the form.
 setInterval(() => {
@@ -1967,6 +2248,7 @@ setInterval(() => {
 
 ;(async () => {
   S.hosts = (await API.SSHHosts()) ?? []
+  awsProfiles = (await API.AWSProfiles()) ?? []
   S.spRunning = await API.SecurePipesRunning()
   await refresh()
   setInterval(async () => {

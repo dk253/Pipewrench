@@ -1,4 +1,4 @@
-// PipeWrench keeps SSH tunnels open.
+// PipeWrench keeps SSH and AWS Session Manager tunnels open.
 //
 //	pipewrench              run the menu bar / tray app
 //	pipewrench --background run the app without opening its window (login)
@@ -80,7 +80,7 @@ func main() {
 	}
 }
 
-const usage = `PipeWrench keeps SSH tunnels open.
+const usage = `PipeWrench keeps SSH and AWS Session Manager tunnels open.
 
   pipewrench                 open the app
   pipewrench ctl list        list tunnels and their state
@@ -90,7 +90,7 @@ const usage = `PipeWrench keeps SSH tunnels open.
   pipewrench ctl add         create a tunnel from JSON on stdin
   pipewrench ctl set NAME key=value… [--restart] [--allow-lan]
   pipewrench ctl rm NAME     delete a tunnel (undo: pipewrench ctl undo)
-  pipewrench ctl test NAME   check SSH sign-in and the remote service
+  pipewrench ctl test NAME   check sign-in and the remote service
   pipewrench mcp             MCP server for Claude (stdio)`
 
 func runApp(headless, background bool) error {

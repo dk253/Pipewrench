@@ -379,8 +379,13 @@ func TestSSMTest(t *testing.T) {
 		t.Errorf("refused: err = %v, want a failure", err)
 	}
 
-	h.fake.setErrs(&SSMError{Kind: SSMNeedSignIn, Message: "No AWS sign-in for profile dev", Profile: "dev"})
+	h.fake.setErrs(&SSMError{Kind: SSMNeedSignIn, Message: "No AWS sign-in for profile dev", Profile: "dev", SSO: true})
 	if err := h.e.Test(c, 5*time.Second); err == nil || !strings.Contains(err.Error(), "aws sso login --profile dev") {
 		t.Errorf("sign-in: err = %v", err)
+	}
+	// Not an SSO profile: don't suggest aws sso login.
+	h.fake.setErrs(&SSMError{Kind: SSMNeedSignIn, Message: "No AWS sign-in for profile dev", Profile: "dev"})
+	if err := h.e.Test(c, 5*time.Second); err == nil || strings.Contains(err.Error(), "sso login") {
+		t.Errorf("non-SSO sign-in: err = %v", err)
 	}
 }

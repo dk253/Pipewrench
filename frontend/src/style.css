@@ -905,3 +905,54 @@ button.icon-btn {
     transition: none !important;
   }
 }
+
+/* Connect through: SSH server | AWS Session Manager */
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+.seg-opt {
+  position: relative;
+  display: flex;
+}
+.seg-opt input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.seg-opt span {
+  padding: 4px 12px;
+  border-radius: calc(var(--radius) - 2px);
+  color: var(--text-2);
+  cursor: default;
+  white-space: nowrap;
+}
+.seg-opt input:checked + span {
+  background: var(--field);
+  color: var(--text);
+  box-shadow:
+    0 0 0 0.5px var(--line),
+    0 1px 2px rgb(0 0 0 / 0.08);
+}
+.seg-opt input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.form input.region {
+  width: 120px;
+  flex: none;
+}
+.group-head .tag {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0 5px;
+  border-radius: 4px;
+  color: var(--text-2);
+  border: 1px solid var(--line);
+  line-height: 15px;
+}

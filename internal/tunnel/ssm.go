@@ -49,6 +49,7 @@ const (
 	SSMAmbiguous   SSMErrorKind = "ambiguous"   // tag matches more than one running instance
 	SSMUnreachable SSMErrorKind = "unreachable" // target offline/stopped, no match, network, throttling
 	SSMNoRegion    SSMErrorKind = "noRegion"    // no region on the tunnel or the profile
+	SSMNoProfile   SSMErrorKind = "noProfile"   // the named profile isn't in the AWS config
 )
 
 // SSMError is a classified AWS failure.
@@ -56,6 +57,7 @@ type SSMError struct {
 	Kind    SSMErrorKind
 	Message string // user-facing sentence
 	Profile string // for sign-in fixes
+	SSO     bool   // the profile signs in with AWS SSO (so "Sign in to AWS" can fix it)
 	Err     error
 }
 
@@ -74,9 +76,10 @@ var ErrSSMBusy = errors.New("the target's SSM Agent allows only one connection a
 
 // Needs and problems specific to AWS.
 const (
-	NeedAWSSignIn = "awsSignIn"
-	NeedAWSMFA    = "awsMFA"
-	NeedAWSRegion = "awsRegion"
+	NeedAWSSignIn  = "awsSignIn"
+	NeedAWSMFA     = "awsMFA"
+	NeedAWSRegion  = "awsRegion"
+	NeedAWSProfile = "awsProfile"
 
 	ProblemAWSDenied    = "awsDenied"
 	ProblemSSMAmbiguous = "ssmAmbiguous"
@@ -344,6 +347,11 @@ func (s *ssmSession) classify(err error, attempt int) time.Duration {
 			s.need = &auth.Need{Kind: NeedAWSRegion, KeyPath: se.Profile, Message: se.Message}
 		})
 		return recheck
+	case SSMNoProfile:
+		s.set(StateNeedsYou, se.Message, err.Error(), func() {
+			s.need = &auth.Need{Kind: NeedAWSProfile, KeyPath: se.Profile, Message: se.Message}
+		})
+		return recheck
 	case SSMDenied:
 		s.set(StateProblem, se.Message, err.Error(), func() { s.problem = &Problem{Kind: ProblemAWSDenied} })
 		return 2 * recheck
@@ -386,7 +394,7 @@ func (e *Engine) testSSM(ctx context.Context, c config.Connection) error {
 	if err != nil {
 		var se *SSMError
 		if errors.As(err, &se) {
-			if se.Kind == SSMNeedSignIn {
+			if se.Kind == SSMNeedSignIn && se.SSO {
 				return fmt.Errorf("%s (run %s, or use Sign in to AWS in PipeWrench)", se.Message, ssoLoginCommand(se.Profile))
 			}
 			return errors.New(se.Message)

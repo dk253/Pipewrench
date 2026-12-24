@@ -19,7 +19,12 @@ import (
 	"github.com/dk253/pipewrench/internal/manager"
 )
 
-const fieldDocs = `Tunnel fields: name (string, unique), sshHost (SSH server hostname or IP), sshPort (default 22), sshUser, ` +
+const fieldDocs = `Tunnel fields: name (string, unique), transport ("ssh" default, or "ssm" for AWS Session Manager). ` +
+	`For ssm: ssmTarget (instance ID like i-0123abcd or "tag:Name=value"), awsProfile (optional, from ~/.aws/config), ` +
+	`awsRegion (optional, defaults to the profile's region), remoteHost (REQUIRED: host as seen FROM the target instance, e.g. ` +
+	`a private RDS or ElastiCache endpoint), remotePort, localPort; the ssh* and auth fields are ignored. AWS credentials are never ` +
+	`passed through these tools: if a tunnel waits for AWS sign-in, tell the user to sign in from PipeWrench. ` +
+	`For ssh: sshHost (SSH server hostname or IP), sshPort (default 22), sshUser, ` +
 	`authMethod ("auto" default: ssh-agent, then key files, then a saved password; or "agent", "key", "password"), ` +
 	`identityFile (path to a private key, e.g. ~/.ssh/id_ed25519; optional), localBind (default "127.0.0.1"; "*" or a LAN IP ` +
 	`exposes the port to the network and requires allowLanExposure), localPort (port on this computer; defaults to remotePort), ` +
@@ -39,15 +44,19 @@ type idArgs struct {
 
 type specArgs struct {
 	Name               string `json:"name,omitempty" jsonschema:"unique tunnel name, e.g. Staging Postgres"`
-	SSHHost            string `json:"sshHost" jsonschema:"SSH server hostname or IP"`
+	Transport          string `json:"transport,omitempty" jsonschema:"ssh (default: through an SSH server) or ssm (AWS Session Manager)"`
+	SSHHost            string `json:"sshHost,omitempty" jsonschema:"SSH server hostname or IP (required for ssh)"`
 	SSHPort            int    `json:"sshPort,omitempty" jsonschema:"SSH server port (default 22)"`
-	SSHUser            string `json:"sshUser" jsonschema:"SSH username"`
+	SSHUser            string `json:"sshUser,omitempty" jsonschema:"SSH username (required for ssh)"`
 	AuthMethod         string `json:"authMethod,omitempty" jsonschema:"auto (default), agent, key or password"`
 	IdentityFile       string `json:"identityFile,omitempty" jsonschema:"private key path, e.g. ~/.ssh/id_ed25519"`
 	LocalBind          string `json:"localBind,omitempty" jsonschema:"local address to listen on (default 127.0.0.1)"`
 	LocalPort          int    `json:"localPort,omitempty" jsonschema:"port on this computer (defaults to remotePort)"`
-	RemoteHost         string `json:"remoteHost,omitempty" jsonschema:"host as seen from the SSH server (default localhost)"`
+	RemoteHost         string `json:"remoteHost,omitempty" jsonschema:"host as seen from the SSH server (default localhost) or, for ssm, from the target instance (required for ssm)"`
 	RemotePort         int    `json:"remotePort" jsonschema:"service port on remoteHost"`
+	SSMTarget          string `json:"ssmTarget,omitempty" jsonschema:"ssm only: instance ID (i-0123abcd...) or tag:Name=value (one running instance)"`
+	AWSProfile         string `json:"awsProfile,omitempty" jsonschema:"ssm only: AWS profile from ~/.aws/config (empty = default credentials)"`
+	AWSRegion          string `json:"awsRegion,omitempty" jsonschema:"ssm only: AWS region, e.g. us-east-2 (empty = the profile's region)"`
 	StartOnLaunch      bool   `json:"startOnLaunch,omitempty" jsonschema:"turn on automatically when PipeWrench starts"`
 	ShowInMenu         *bool  `json:"showInMenu,omitempty" jsonschema:"show in the menu bar menu (default true)"`
 	KeepAliveSec       int    `json:"keepAliveSec,omitempty" jsonschema:"seconds between keepalive checks (default 15)"`
@@ -78,7 +87,7 @@ type noArgs struct{}
 // Run serves MCP over stdio until the client disconnects.
 func Run(ctx context.Context, opts Options) error {
 	s := sdk.NewServer(&sdk.Implementation{Name: "pipewrench", Title: "PipeWrench", Version: manager.Version}, &sdk.ServerOptions{
-		Instructions: "PipeWrench manages SSH tunnels (local port forwards) in the user's running PipeWrench app. " +
+		Instructions: "PipeWrench manages SSH and AWS Session Manager tunnels (local port forwards) in the user's running PipeWrench app. " +
 			"Changes apply live and the user sees them. Tunnels that need a passphrase, password or a new server's identity " +
 			"approval wait for the user to act in the app; tell the user to check PipeWrench. " + fieldDocs,
 	})
@@ -135,7 +144,7 @@ func Run(ctx context.Context, opts Options) error {
 			return c.call("stop", map[string]any{"id": in.ID})
 		})
 	sdk.AddTool(s, &sdk.Tool{
-		Name: "test_tunnel", Description: "Check a saved tunnel or an unsaved spec end to end (SSH connect, sign in, reach the remote service) without opening the local port.",
+		Name: "test_tunnel", Description: "Check a saved tunnel or an unsaved spec end to end (SSH or AWS sign-in, connect, reach the remote service) without opening the local port. ok with confirmed:false means the path works but the service didn't send anything first (normal for Redis/HTTP); that isn't a failure.",
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
 	},
 		func(_ context.Context, _ *sdk.CallToolRequest, in testArgs) (*sdk.CallToolResult, any, error) {

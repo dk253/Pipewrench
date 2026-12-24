@@ -81,6 +81,10 @@ type TunnelInfo struct {
 	LocalPort          int            `json:"localPort"`
 	RemoteHost         string         `json:"remoteHost"`
 	RemotePort         int            `json:"remotePort"`
+	Transport          string         `json:"transport"`
+	AWSProfile         string         `json:"awsProfile,omitempty"`
+	AWSRegion          string         `json:"awsRegion,omitempty"`
+	SSMTarget          string         `json:"ssmTarget,omitempty"`
 	StartOnLaunch      bool           `json:"startOnLaunch"`
 	ShowInMenu         bool           `json:"showInMenu"`
 	KeepAliveSec       int            `json:"keepAliveSec"`
@@ -114,6 +118,7 @@ func toInfo(v manager.TunnelView) TunnelInfo {
 		ID: c.ID, Name: c.Name, SSHHost: c.SSHHost, SSHPort: c.SSHPort, SSHUser: c.SSHUser,
 		AuthMethod: c.AuthMethod, IdentityFile: c.IdentityFile, LocalBind: c.LocalBind, LocalPort: c.LocalPort,
 		RemoteHost: c.RemoteHost, RemotePort: c.RemotePort, StartOnLaunch: c.StartOnLaunch, ShowInMenu: c.ShowInMenu,
+		Transport: transportName(c), AWSProfile: c.AWSProfile, AWSRegion: c.AWSRegion, SSMTarget: c.SSMTarget,
 		KeepAliveSec: c.KeepAliveSec, KeepAliveMaxMissed: c.KeepAliveMaxMissed,
 		Revision: c.Revision, UpdatedAt: c.UpdatedAt, UpdatedBy: c.UpdatedBy,
 		On: v.On, State: v.Status.State, Message: v.Status.Message, Since: v.Status.Since,
@@ -128,6 +133,13 @@ func toInfo(v manager.TunnelView) TunnelInfo {
 		ti.OldFingerprint = hk.OldFingerprint
 	}
 	return ti
+}
+
+func transportName(c config.Connection) string {
+	if c.IsSSM() {
+		return config.TransportSSM
+	}
+	return config.TransportSSH
 }
 
 // Server serves the control API.
@@ -247,6 +259,10 @@ type TunnelSpec struct {
 	LocalPort          int    `json:"localPort"`
 	RemoteHost         string `json:"remoteHost"`
 	RemotePort         int    `json:"remotePort"`
+	Transport          string `json:"transport"`
+	AWSProfile         string `json:"awsProfile"`
+	AWSRegion          string `json:"awsRegion"`
+	SSMTarget          string `json:"ssmTarget"`
 	StartOnLaunch      bool   `json:"startOnLaunch"`
 	ShowInMenu         *bool  `json:"showInMenu"`
 	KeepAliveSec       int    `json:"keepAliveSec"`
@@ -271,6 +287,12 @@ func (t TunnelSpec) toConnection() config.Connection {
 		c.RemoteHost = t.RemoteHost
 	}
 	c.RemotePort = t.RemotePort
+	c.Transport, c.AWSProfile, c.AWSRegion, c.SSMTarget = t.Transport, t.AWSProfile, t.AWSRegion, t.SSMTarget
+	if c.IsSSM() {
+		// No "localhost" default: as seen from the target, it's rarely meant.
+		c.RemoteHost = t.RemoteHost
+		c.SSHHost, c.SSHUser = "", ""
+	}
 	if c.LocalPort == 0 {
 		c.LocalPort = c.RemotePort
 	}
@@ -284,7 +306,11 @@ func (t TunnelSpec) toConnection() config.Connection {
 	if t.KeepAliveMaxMissed > 0 {
 		c.KeepAliveMaxMissed = t.KeepAliveMaxMissed
 	}
-	if c.Name == "" && c.SSHHost != "" {
+	switch {
+	case c.Name != "":
+	case c.IsSSM() && c.SSMTarget != "":
+		c.Name = fmt.Sprintf("%s %d", c.ServerLabel(), c.RemotePort)
+	case c.SSHHost != "":
 		c.Name = fmt.Sprintf("%s %d", strings.Split(c.SSHHost, ".")[0], c.RemotePort)
 	}
 	return c
@@ -449,10 +475,19 @@ func (s *Server) dispatch(req Request) (any, error) {
 			return nil, &Error{Code: CodeInvalid, Message: "need id or tunnel"}
 		}
 		if err := s.M.Test(c, 15*time.Second); err != nil {
+			var ue *tunnel.UnconfirmedError
+			if errors.As(err, &ue) {
+				// The path works, but the service didn't speak first.
+				return map[string]any{"ok": true, "confirmed": false, "message": ue.Error()}, nil
+			}
 			// A failed test is a successful call: the result reports it.
 			return map[string]any{"ok": false, "error": err.Error()}, nil //nolint:nilerr // reported in result
 		}
-		return map[string]any{"ok": true, "message": fmt.Sprintf("Signed in to %s and reached %s:%d", c.ServerLabel(), c.RemoteHost, c.RemotePort)}, nil
+		msg := fmt.Sprintf("Signed in to %s and reached %s:%d", c.ServerLabel(), c.RemoteHost, c.RemotePort)
+		if c.IsSSM() {
+			msg = fmt.Sprintf("Connected through AWS to %s and reached %s:%d", c.ServerLabel(), c.RemoteHost, c.RemotePort)
+		}
+		return map[string]any{"ok": true, "confirmed": true, "message": msg}, nil
 	}
 	return nil, &Error{Code: -32601, Message: "unknown method " + req.Method}
 }

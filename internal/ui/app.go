@@ -20,6 +20,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/dock"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
+	"github.com/dk253/pipewrench/internal/awsx"
 	"github.com/dk253/pipewrench/internal/config"
 	"github.com/dk253/pipewrench/internal/importer/sshconfig"
 	"github.com/dk253/pipewrench/internal/manager"
@@ -489,6 +490,51 @@ func (svc *Service) ImportTunnels(conns []config.Connection, makePrivate, fromSe
 func (svc *Service) SSHHosts() []sshconfig.Host {
 	h, _ := sshconfig.LoadHosts(platform.UserSSHConfigPath())
 	return h
+}
+
+// AWSProfiles lists profile names (and regions) from ~/.aws/config for the
+// SSM form's autocomplete. No secrets are read.
+func (svc *Service) AWSProfiles() []awsx.Profile { return svc.s.m.AWSProfiles() }
+
+// AWSSignInPrompt is shown while the user approves AWS sign-in in the browser.
+type AWSSignInPrompt struct {
+	Profile  string `json:"profile"`
+	UserCode string `json:"userCode"`
+	URL      string `json:"url"`
+}
+
+// AWSSignIn starts AWS SSO sign-in for a profile: it opens the browser and
+// returns the code to show. When the user finishes, it emits
+// "pw:awsSignIn" with {profile, error}; waiting tunnels retry by themselves.
+func (svc *Service) AWSSignIn(profile string) (AWSSignInPrompt, error) {
+	if profile == "" {
+		profile = "default"
+	}
+	if !awsx.IsSSOProfile(context.Background(), profile) {
+		return AWSSignInPrompt{}, fmt.Errorf("profile %s doesn't sign in with AWS SSO; check its settings in ~/.aws/config", profile)
+	}
+	promptCh := make(chan awsx.SSOPrompt, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		err := svc.s.m.AWSSignIn(ctx, profile, func(p awsx.SSOPrompt) { promptCh <- p })
+		errCh <- err
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		}
+		svc.s.app.Event.Emit("pw:awsSignIn", map[string]string{"profile": profile, "error": msg})
+	}()
+	select {
+	case p := <-promptCh:
+		_ = svc.s.app.Browser.OpenURL(p.URL)
+		return AWSSignInPrompt{Profile: profile, UserCode: p.UserCode, URL: p.URL}, nil
+	case err := <-errCh:
+		return AWSSignInPrompt{}, err
+	case <-time.After(30 * time.Second):
+		return AWSSignInPrompt{}, errors.New("AWS didn't respond to the sign-in request; check your connection and try again")
+	}
 }
 
 // ParseResult is the outcome of parsing a pasted ssh command.

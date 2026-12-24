@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/dk253/pipewrench/internal/auth"
+	"github.com/dk253/pipewrench/internal/awsx"
 	"github.com/dk253/pipewrench/internal/config"
 	"github.com/dk253/pipewrench/internal/hostkeys"
 	"github.com/dk253/pipewrench/internal/importer/securepipes"
@@ -29,7 +30,8 @@ import (
 )
 
 // Version is the app version, set at build time.
-var Version = "0.1.0"
+// Version is set at build time from the release tag (-ldflags -X).
+var Version = "0.0.0-dev"
 
 // ActivityEntry is one human-readable event for a tunnel.
 type ActivityEntry struct {
@@ -85,6 +87,7 @@ type Manager struct {
 	mu       sync.Mutex
 	cfg      *config.File
 	engine   *tunnel.Engine
+	aws      *awsx.Provider
 	auth     *auth.Provider
 	hostKeys *hostkeys.Store
 	activity map[string][]ActivityEntry
@@ -166,6 +169,10 @@ func New(opts Options) (*Manager, error) {
 	}
 	eo.OnChange = func(id string) { m.onChange(id) }
 	eo.Log = func(id, msg string) { m.log(id, msg) }
+	if eo.SSM == nil {
+		m.aws = awsx.New(func(id, msg string) { m.log(id, msg) })
+		eo.SSM = m.aws
+	}
 	eo.PortOwner = portOwnerName
 	m.engine = tunnel.New(eo)
 	return m, nil
@@ -667,6 +674,34 @@ func (m *Manager) UseFreePort(id string) (config.Connection, error) {
 
 // Retry retries a tunnel immediately.
 func (m *Manager) Retry(id string) { m.engine.Kick(id) }
+
+// AWSProfiles lists profiles from the AWS config file (names and regions
+// only; no secrets).
+func (m *Manager) AWSProfiles() []awsx.Profile { return awsx.Profiles() }
+
+// AWSSignIn signs a profile in to AWS SSO (browser device flow), then retries
+// every SSM tunnel using that profile. prompt receives the browser URL and
+// code to show the user.
+func (m *Manager) AWSSignIn(ctx context.Context, profile string, prompt func(awsx.SSOPrompt)) error {
+	if err := awsx.SSOLogin(ctx, profile, prompt); err != nil {
+		return err
+	}
+	if m.aws != nil {
+		m.aws.Forget()
+	}
+	m.mu.Lock()
+	var ids []string
+	for _, c := range m.cfg.Connections {
+		if c.IsSSM() && (c.AWSProfile == profile || (profile == "default" && c.AWSProfile == "")) {
+			ids = append(ids, c.ID)
+		}
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.engine.Kick(id)
+	}
+	return nil
+}
 
 // ProvidePassphrase checks and stores a key passphrase, then retries every
 // tunnel waiting for it.

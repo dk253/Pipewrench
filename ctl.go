@@ -119,11 +119,16 @@ func runCtl(args []string) int {
 		err = c.Call("test", map[string]any{"id": arg}, &out)
 		if err == nil && !jsonOut {
 			var r struct {
-				OK      bool   `json:"ok"`
-				Error   string `json:"error"`
-				Message string `json:"message"`
+				OK        bool   `json:"ok"`
+				Confirmed *bool  `json:"confirmed"`
+				Error     string `json:"error"`
+				Message   string `json:"message"`
 			}
 			_ = json.Unmarshal(out, &r)
+			if r.OK && r.Confirmed != nil && !*r.Confirmed {
+				fmt.Println("~", r.Message)
+				return 0
+			}
 			if r.OK {
 				fmt.Println("✓", r.Message)
 				return 0
@@ -196,17 +201,32 @@ func printTable(ts []control.TunnelInfo) {
 		if t.LANExposed {
 			local += " ⚠"
 		}
-		via := t.SSHUser + "@" + t.SSHHost
-		if t.SSHPort != 22 {
-			via += fmt.Sprintf(":%d", t.SSHPort)
-		}
+		via := viaLabel(t)
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", glyph, t.Name, local, via, describe(t)) //nolint:errcheck // stdout
 	}
 	_ = w.Flush()
 }
 
+func viaLabel(t control.TunnelInfo) string {
+	if t.Transport == "ssm" {
+		via := t.SSMTarget + " (AWS"
+		if t.AWSProfile != "" {
+			via += " " + t.AWSProfile
+		}
+		if t.AWSRegion != "" {
+			via += " " + t.AWSRegion
+		}
+		return via + ")"
+	}
+	via := t.SSHUser + "@" + t.SSHHost
+	if t.SSHPort != 22 {
+		via += fmt.Sprintf(":%d", t.SSHPort)
+	}
+	return via
+}
+
 func printTunnel(t control.TunnelInfo) {
-	fmt.Printf("%s\n  %s\n  %s@%s:%d → %s:%d, open on %s:%d\n", t.Name, describe(t), t.SSHUser, t.SSHHost, t.SSHPort, t.RemoteHost, t.RemotePort, t.LocalBind, t.LocalPort)
+	fmt.Printf("%s\n  %s\n  via %s → %s:%d, open on %s:%d\n", t.Name, describe(t), viaLabel(t), t.RemoteHost, t.RemotePort, t.LocalBind, t.LocalPort)
 	if t.Waiting != "" {
 		fmt.Println("  " + t.Waiting)
 	}
