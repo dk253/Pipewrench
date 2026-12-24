@@ -451,7 +451,7 @@ func (s *Session) transferDataToServer(mgsSide net.Conn) {
 		}
 		if err := s.dc.SendInputDataMessage(s.log, message.Output, buf[:n]); err != nil {
 			s.log.Debugf("Failed to send packet on data channel: %v", err)
-			s.end(fmt.Errorf("%w: %w", ErrConnectionLost, err))
+			s.end(connLost(s, err))
 			return
 		}
 		// sleep to process more data (upstream)
@@ -500,7 +500,7 @@ func (s *Session) onWSError(err error) {
 	default:
 	}
 	if s.opts.Resume == nil {
-		s.end(fmt.Errorf("%w: %w", ErrConnectionLost, err))
+		s.end(connLost(s, err))
 		return
 	}
 	s.wg.Add(1)
@@ -621,10 +621,17 @@ func (s *Session) basicReadStream(c *bufConn) {
 		if err := s.dc.SendInputDataMessage(s.log, message.Output, buf[:n]); err != nil {
 			s.log.Debugf("Failed to send packet: %v", err)
 			_ = c.Close()
-			s.end(fmt.Errorf("%w: %w", ErrConnectionLost, err))
+			s.end(connLost(s, err))
 			return
 		}
 		// Sleep to process more data (upstream)
 		time.Sleep(time.Millisecond)
 	}
+}
+
+// connLost snapshots a transport error's text. Wrapping the websocket error
+// itself would keep a reference to state that teardown mutates concurrently
+// (a data race), and could carry the stream URL into logs.
+func connLost(s *Session, err error) error {
+	return fmt.Errorf("%w: %s", ErrConnectionLost, s.log.Redact(err.Error()))
 }
