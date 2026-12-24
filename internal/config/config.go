@@ -111,7 +111,12 @@ type Settings struct {
 	// SecurePipesImportDone records that the first-run Secure Pipes import ran
 	// (or was declined), so it is not offered automatically again.
 	SecurePipesImportDone bool `json:"securePipesImportDone,omitempty"`
+	// AutoUpdate installs updates by itself; nil means on (the default).
+	AutoUpdate *bool `json:"autoUpdate,omitempty"`
 }
+
+// AutoUpdateOn reports whether updates install by themselves.
+func (s Settings) AutoUpdateOn() bool { return s.AutoUpdate == nil || *s.AutoUpdate }
 
 // File is the on-disk config document.
 type File struct {

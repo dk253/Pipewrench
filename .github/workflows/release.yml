@@ -102,10 +102,14 @@ jobs:
           scripts/set-version.sh "$VERSION"
           task darwin:package:universal VERSION="$VERSION"
           ditto -c -k --keepParent bin/PipeWrench.app PipeWrench-macOS.zip
+      - name: Sign the update
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: go run ./tools/signupdate "${{ needs.version.outputs.version }}" PipeWrench-macOS.zip
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.version.outputs.tag }}" PipeWrench-macOS.zip --clobber
+        run: gh release upload "${{ needs.version.outputs.tag }}" PipeWrench-macOS.zip PipeWrench-macOS.zip.sig --clobber
 
   windows:
     needs: version
@@ -141,11 +145,16 @@ jobs:
           task windows:package ARCH=amd64 INSTALL_SCOPE=user VERSION="$VERSION"
           cp bin/PipeWrench-amd64-installer.exe PipeWrench-Windows-Setup.exe
           cp bin/PipeWrench.exe PipeWrench-Windows-Portable.exe
+      - name: Sign the update
+        shell: bash
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: go run ./tools/signupdate "${{ needs.version.outputs.version }}" PipeWrench-Windows-Setup.exe
       - name: Upload
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.version.outputs.tag }}" PipeWrench-Windows-Setup.exe PipeWrench-Windows-Portable.exe --clobber
+        run: gh release upload "${{ needs.version.outputs.tag }}" PipeWrench-Windows-Setup.exe PipeWrench-Windows-Setup.exe.sig PipeWrench-Windows-Portable.exe --clobber
 
   publish:
     needs: [version, macos, windows]

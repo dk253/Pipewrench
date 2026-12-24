@@ -93,6 +93,8 @@ type Manager struct {
 	deleted  []config.Connection
 	notice   string
 	claudeAt *time.Time
+	// updatedFrom is the version that restarted us for an update, if any.
+	updatedFrom string
 
 	subMu    sync.Mutex
 	subs     map[int]chan struct{}
@@ -200,14 +202,24 @@ func (m *Manager) importSecurePipesInto(cfg *config.File) (int, error) {
 // Run starts tunnels marked "turn on when PipeWrench starts" and platform
 // watchers. It returns immediately; watchers stop when ctx is cancelled.
 func (m *Manager) Run(ctx context.Context) {
+	resume, from := m.takeResume()
+	want := map[string]bool{}
+	for _, id := range resume {
+		want[id] = true
+	}
 	m.mu.Lock()
 	var start []config.Connection
 	for _, c := range m.cfg.Connections {
-		if c.StartOnLaunch {
+		if c.StartOnLaunch || want[c.ID] {
 			start = append(start, c)
 		}
 	}
 	m.mu.Unlock()
+	if from != "" && from != Version {
+		m.mu.Lock()
+		m.updatedFrom = from
+		m.mu.Unlock()
+	}
 	for _, c := range start {
 		m.engine.Start(c)
 	}

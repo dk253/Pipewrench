@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -26,6 +27,7 @@ import (
 	"github.com/dk253/pipewrench/internal/manager"
 	"github.com/dk253/pipewrench/internal/platform"
 	"github.com/dk253/pipewrench/internal/tunnel"
+	"github.com/dk253/pipewrench/internal/update"
 )
 
 // Shell is the running GUI.
@@ -43,12 +45,15 @@ type Shell struct {
 	menuMu      sync.Mutex
 	lastMenuKey string
 	trayState   string
+	upd         *updater
+	windowShown atomic.Bool
 }
 
 // Run starts the GUI and blocks until quit.
 func Run(ctx context.Context, m *manager.Manager, assets fs.FS, showOnStart bool, onReady func(show func())) error {
 	s := &Shell{m: m, notes: notifications.New(), dock: dock.New()}
 	svc := &Service{s: s}
+	s.upd = newUpdater(s)
 	s.app = application.New(application.Options{
 		Name:        "PipeWrench",
 		Description: "Keeps your SSH tunnels open",
@@ -156,6 +161,7 @@ func Run(ctx context.Context, m *manager.Manager, assets fs.FS, showOnStart bool
 		if onReady != nil {
 			onReady(func() { s.ShowMain("") })
 		}
+		go s.upd.run(ctx)
 	})
 	go func() {
 		<-ctx.Done()
@@ -168,6 +174,7 @@ func Run(ctx context.Context, m *manager.Manager, assets fs.FS, showOnStart bool
 func (s *Shell) ShowMain(tunnelID string) {
 	// The dock helpers dispatch_sync onto the main queue, so they must run on
 	// a background goroutine; ShowMain itself may be called on the main thread.
+	s.windowShown.Store(true)
 	go func() {
 		if runtime.GOOS == "darwin" {
 			s.dock.ShowAppIcon()
@@ -190,6 +197,7 @@ func (s *Shell) ShowSettings() {
 }
 
 func (s *Shell) hideMain() {
+	s.windowShown.Store(false)
 	application.InvokeAsync(func() {
 		s.main.Hide()
 	})
@@ -305,7 +313,8 @@ func (s *Shell) rebuildMenu(force bool) {
 	}
 	s.menuMu.Lock()
 	defer s.menuMu.Unlock()
-	k := key.String() + trayState
+	upVer, showUp := s.upd.readyVersion()
+	k := fmt.Sprintf("%s%s|%s%v", key.String(), trayState, upVer, showUp)
 	if !force && k == s.lastMenuKey {
 		return
 	}
@@ -347,12 +356,13 @@ func (s *Shell) rebuildMenu(force bool) {
 		menu.Add("Turn All Off").OnClick(func(*application.Context) { s.m.TurnAllOff() })
 		menu.AddSeparator()
 	}
+	if showUp {
+		menu.Add("Restart to Update to " + upVer).OnClick(func(*application.Context) { go s.upd.Install(true) })
+		menu.AddSeparator()
+	}
 	menu.Add("Open PipeWrench…").SetAccelerator("CmdOrCtrl+O").OnClick(func(*application.Context) { s.ShowMain("") })
 	menu.Add("Settings…").SetAccelerator("CmdOrCtrl+,").OnClick(func(*application.Context) { s.ShowSettings() })
-	menu.Add("Quit PipeWrench").SetAccelerator("CmdOrCtrl+Q").OnClick(func(*application.Context) {
-		s.m.Shutdown()
-		s.app.Quit()
-	})
+	menu.Add("Quit PipeWrench").SetAccelerator("CmdOrCtrl+Q").OnClick(func(*application.Context) { s.quit() })
 	application.InvokeAsync(func() {
 		s.tray.SetMenu(menu)
 		s.setTrayIcon(trayState)
@@ -672,10 +682,33 @@ func (svc *Service) ConnectClaudeCode() (string, error) {
 }
 
 // Quit stops all tunnels and exits.
-func (svc *Service) Quit() {
-	svc.s.m.Shutdown()
-	svc.s.app.Quit()
+func (svc *Service) Quit() { svc.s.quit() }
+
+// quit installs a waiting update (automatic mode), stops tunnels and exits.
+func (s *Shell) quit() {
+	s.upd.atQuit()
+	s.m.Shutdown()
+	s.app.Quit()
 }
+
+// UpdateStatus reports what Settings shows about updates.
+func (svc *Service) UpdateStatus() UpdateStatus { return svc.s.upd.Status() }
+
+// CheckForUpdates checks (and downloads) now; progress arrives as pw:update.
+func (svc *Service) CheckForUpdates() { svc.s.upd.CheckNow() }
+
+// OpenReleasePage opens the newest release in the browser (for copies that
+// can't update themselves). The URL comes from the updater, not the page.
+func (svc *Service) OpenReleasePage() error {
+	url := svc.s.upd.Status().URL
+	if !strings.HasPrefix(url, "https://github.com/"+update.Repo+"/releases/") {
+		url = "https://github.com/" + update.Repo + "/releases/latest"
+	}
+	return svc.s.app.Browser.OpenURL(url)
+}
+
+// RestartToUpdate installs the downloaded update and restarts.
+func (svc *Service) RestartToUpdate() { go svc.s.upd.Install(true) }
 
 // HideWindow closes the main window (the app keeps running in the tray).
 func (svc *Service) HideWindow() { svc.s.hideMain() }

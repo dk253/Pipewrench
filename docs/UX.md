@@ -184,6 +184,8 @@ Claude       Claude can:  (•) Manage tunnels  ( ) Only look  ( ) Nothing
              Copy setup for Claude Desktop
 Import       Import from Secure Pipes…   (macOS, only if found)
              Import from SSH config…
+Updates      ☑ Install updates automatically
+             [Check for Updates] → [Restart to Update]   "1.2.0 is ready."
 Help         Open log folder · Report a problem
 ```
 That's it. "About PipeWrench" is in the app menu (macOS) or the window's ⋯ menu (Windows).
@@ -212,6 +214,12 @@ Import 14 tunnels from Secure Pipes
 See docs/SHARE-PLAN.md.
 - **Share…** sits at the bottom of the sidebar, and **Export tunnels for a colleague…** is in Settings. The sheet groups tunnels by server: a server checkbox selects its tunnels, and only the tunnel you're viewing starts ticked. It also has **Include sign-in names** (on), and a line saying what's never included. The button says **Export N Tunnels…** and opens the Save dialog.
 - **Import from a file…** is in Settings and the empty state; you can also drop a `.pipewrench` file on the window. It reuses the import preview (§2.8). Files add **Your username on these servers** (only if names are missing), one AWS profile picker per profile the importer doesn't have, and port-clash notes. **Make them private** starts ticked, because the file came from someone else.
+
+### 2.8b Updates (added 2026-12-24, UPDATE-PLAN.md)
+- **Install updates automatically** is on by default. PipeWrench restarts into an update only at a quiet moment (window closed, no connections through any tunnel), or installs it at quit. Tunnels that were on come back on, so the restart doesn't break "on means on".
+- The tray shows **Restart to Update to X** when an update is ready and the switch is off, or after one has waited a day.
+- After an update, one notification: "Updated to X." / "Your tunnels are back on."
+- Copies that can't update themselves (portable, not in Applications) say so in Settings and offer **Open the Download Page**.
 
 ### 2.9 Copy and voice
 - Verbs: **Turn On / Turn Off** (not Connect/Disconnect, Start/Stop, Enable). Nouns: **tunnel**, **server**, **service**.

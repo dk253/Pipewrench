@@ -11,6 +11,7 @@ import type {
   Snapshot,
   TunnelView,
 } from '../bindings/github.com/dk253/pipewrench/internal/manager/models.js'
+import type { UpdateStatus } from '../bindings/github.com/dk253/pipewrench/internal/ui/models.js'
 import type { Host } from '../bindings/github.com/dk253/pipewrench/internal/importer/sshconfig/models.js'
 import type { Profile as AWSProfile } from '../bindings/github.com/dk253/pipewrench/internal/awsx/models.js'
 import { icons, stateGlyph, type State } from './icons'
@@ -112,6 +113,7 @@ const S = {
   fixError: '',
   spRunning: false,
   claude: null as null | { claudeOnPath: boolean; command: string; desktopConfig: string },
+  update: null as null | UpdateStatus,
   claudeResult: '',
 }
 
@@ -1856,6 +1858,7 @@ async function openSheet(kind: SheetKind) {
   if (kind === 'settings') {
     S.claude = await API.ClaudeSetupInfo()
     S.claudeResult = ''
+    S.update = await API.UpdateStatus()
   }
   renderSheet()
 }
@@ -2078,7 +2081,11 @@ function closeSheet() {
 }
 
 function renderSheet() {
-  document.getElementById('sheet')?.remove()
+  // Re-renders (status updates, refreshes) keep the sheet's scroll position.
+  const old = document.getElementById('sheet')
+  const prev = old?.querySelector('.body')?.scrollTop ?? 0
+  const prevKind = old?.dataset.kind
+  old?.remove()
   if (!S.sheet) return
   const body =
     S.sheet === 'settings' ? settingsSheet() : S.sheet === 'export' ? exportSheet() : importSheet()
@@ -2092,9 +2099,16 @@ function renderSheet() {
     },
     body,
   )
+  backdrop.dataset.kind = S.sheet
   document.body.append(backdrop)
+  const scroller = backdrop.querySelector('.body')
+  if (scroller && prevKind === S.sheet) scroller.scrollTop = prev
+  const rerender = prevKind === S.sheet
   setTimeout(
-    () => (backdrop.querySelector('button.primary, input, button') as HTMLElement | null)?.focus(),
+    () =>
+      (backdrop.querySelector('button.primary, input, button') as HTMLElement | null)?.focus({
+        preventScroll: rerender,
+      }),
     30,
   )
 }
@@ -2401,6 +2415,9 @@ function settingsSheet() {
           h('button', { onclick: () => openExport() }, 'Export tunnels for a colleague…'),
         ),
 
+        h('h4', {}, 'Updates'),
+        updatesSection(st),
+
         h('h4', {}, 'Help'),
         h(
           'div',
@@ -2417,6 +2434,63 @@ function settingsSheet() {
       h('span', { class: 'spacer' }),
       h('button', { class: 'primary', onclick: closeSheet }, 'Done'),
     ),
+  )
+}
+
+function updateLine(u: UpdateStatus): string {
+  switch (u.state) {
+    case 'checking':
+      return 'Checking for updates…'
+    case 'downloading':
+      return `Downloading ${u.version}…`
+    case 'ready':
+      return u.auto
+        ? `${u.version} is ready. PipeWrench restarts into it when you're not using any tunnel, or when you quit.`
+        : `${u.version} is ready.`
+    case 'available':
+      return `${u.version} is available. ${u.message ?? ''}`
+    case 'upToDate':
+      return `You have the latest version (${u.current}).`
+    case 'error':
+      return u.message ?? "Couldn't check for updates."
+    default:
+      return ''
+  }
+}
+
+function updatesSection(st: Settings) {
+  const u = S.update
+  const autoBox = h('input', { type: 'checkbox', checked: st.autoUpdate !== false })
+  autoBox.addEventListener('change', () =>
+    API.UpdateSettings({ ...st, autoUpdate: autoBox.checked } as Settings).catch((e) =>
+      showToast(errMsg(e)),
+    ),
+  )
+  const busy = u?.state === 'checking' || u?.state === 'downloading'
+  return h(
+    'div',
+    { class: 'col' },
+    h(
+      'label',
+      { class: 'check', style: 'color:var(--text)' },
+      autoBox,
+      'Install updates automatically',
+    ),
+    h(
+      'div',
+      { class: 'muted small' },
+      'Tunnels that are on come back on after an update. Checks send only the PipeWrench version.',
+    ),
+    u?.state === 'ready'
+      ? h('button', { class: 'primary', onclick: () => API.RestartToUpdate() }, 'Restart to Update')
+      : u?.state === 'available'
+        ? h('button', { onclick: () => API.OpenReleasePage() }, 'Open the Download Page')
+        : h(
+            'button',
+            { disabled: busy || !u, onclick: () => API.CheckForUpdates() },
+            'Check for Updates',
+          ),
+    u && updateLine(u) ? h('div', { class: 'small muted', role: 'status' }, updateLine(u)) : null,
   )
 }
 
@@ -2480,6 +2554,10 @@ Events.On('pw:select', (ev: { data: unknown }) => {
   if (id) refresh().then(() => select(id))
 })
 Events.On('pw:settings', () => openSheet('settings'))
+Events.On('pw:update', async () => {
+  S.update = await API.UpdateStatus()
+  if (S.sheet === 'settings') renderSheet()
+})
 Events.On('pw:new', () => startNew())
 // Drop a .pipewrench file anywhere on the window to import it.
 window.addEventListener('dragover', (e) => {

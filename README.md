@@ -390,6 +390,29 @@ $PW ctl import team.pipewrench --user alex --profile team-dev=my-profile
 
 ---
 
+## Updates
+
+PipeWrench updates itself from this repository's releases. **Settings →
+Updates → Install updates automatically** is on by default.
+
+- It checks two minutes after it starts and then every six hours. The check
+  sends only `User-Agent: PipeWrench/<version>`; there are no IDs.
+- Every update is signed in the release workflow. PipeWrench refuses a
+  download unless its signature, version and file name all match, and on
+  macOS it also checks Apple's code seal before replacing the app.
+- It restarts into the new version only when the window is closed and
+  nothing is connected through any tunnel. Otherwise it installs when you
+  quit. If it has waited a day, the menu shows **Restart to Update to X**.
+- **Tunnels that were on come back on** after the restart.
+- Turn the switch off and PipeWrench makes no checks at all. **Check for
+  Updates** in Settings still works, then **Restart to Update**.
+- Self-updating needs the normal install: `/Applications` (or
+  `~/Applications`) on macOS, or the Windows installer. A portable or other
+  copy only tells you there's a new version. Set `PIPEWRENCH_NO_UPDATE=1` to
+  switch updates off for a copy.
+- Updating from 1.1 or earlier: download the latest version once by hand.
+  Those versions don't have the updater.
+
 ## Using it with Claude
 
 PipeWrench includes an MCP server. Once connected, you can ask Claude things
