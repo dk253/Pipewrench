@@ -25,15 +25,17 @@ type tunnelRunner struct {
 	problem   *Problem
 	probMsg   string
 	degraded  string
-	since     time.Time
-	active    atomic.Int64
-	bytesIn   atomic.Int64
-	bytesOut  atomic.Int64
-	kickCh    chan struct{}
-	cancel    context.CancelFunc
-	done      chan struct{}
-	connsMu   sync.Mutex
-	conns     map[net.Conn]struct{}
+	// emptyStreams counts SSM streams in a row that closed with no data.
+	emptyStreams int
+	since        time.Time
+	active       atomic.Int64
+	bytesIn      atomic.Int64
+	bytesOut     atomic.Int64
+	kickCh       chan struct{}
+	cancel       context.CancelFunc
+	done         chan struct{}
+	connsMu      sync.Mutex
+	conns        map[net.Conn]struct{}
 }
 
 func newTunnelRunner(e *Engine, c config.Connection, up upstream) *tunnelRunner {
@@ -274,12 +276,20 @@ func (t *tunnelRunner) handle(ctx context.Context, local net.Conn) {
 		return
 	}
 	if err != nil {
-		if ctx.Err() == nil {
+		switch {
+		case ctx.Err() != nil:
+		case errors.Is(err, ErrSSMBusy):
+			t.setDegraded(fmt.Sprintf("%s's SSM Agent allows only one connection at a time; update the agent to allow more", t.cfg.ServerLabel()), err)
+		case t.cfg.IsSSM():
+			t.setDegraded(fmt.Sprintf("Connected, but nothing is answering on %s from %s", remoteAddr, t.cfg.ServerLabel()), err)
+		default:
 			t.setDegraded(fmt.Sprintf("Connected, but nothing is answering on %s on the server", remoteAddr), err)
 		}
 		return
 	}
-	t.setDegraded("", nil)
+	if !t.cfg.IsSSM() {
+		t.setDegraded("", nil)
+	}
 	t.track(remote, true)
 	defer t.track(remote, false)
 	defer remote.Close() //nolint:errcheck // done
@@ -295,9 +305,13 @@ func (t *tunnelRunner) handle(ctx context.Context, local net.Conn) {
 		closeWrite(remote)
 		done <- struct{}{}
 	}()
+	opened := time.Now()
 	go func() {
 		n, _ := io.Copy(local, remote)
 		t.bytesIn.Add(n)
+		if t.cfg.IsSSM() {
+			t.noteSSMStream(n, time.Since(opened), remoteAddr)
+		}
 		closeWrite(local)
 		done <- struct{}{}
 	}()
@@ -328,9 +342,12 @@ func (t *tunnelRunner) setDegraded(msg string, err error) {
 	t.degraded = msg
 	t.mu.Unlock()
 	if changed {
-		if msg != "" {
+		switch {
+		case msg != "" && err != nil:
 			t.e.opts.Log(t.cfg.ID, msg+" ("+err.Error()+")")
-		} else {
+		case msg != "":
+			t.e.opts.Log(t.cfg.ID, msg)
+		default:
 			t.e.opts.Log(t.cfg.ID, "Service is answering again")
 		}
 		t.changed()
@@ -365,4 +382,25 @@ func (t *tunnelRunner) status() Status {
 		st.HostKey = ss.hostKey
 	}
 	return st
+}
+
+// noteSSMStream tracks SSM degraded state. Through Session Manager a refused
+// remote port shows up as a stream that closes at once with nothing from the
+// remote, so three of those in a row mean nothing is answering (SSM-REVIEW
+// R4). Any stream that carries data clears it.
+func (t *tunnelRunner) noteSSMStream(fromRemote int64, lasted time.Duration, remoteAddr string) {
+	t.mu.Lock()
+	if fromRemote > 0 {
+		t.emptyStreams = 0
+	} else if lasted < 2*time.Second {
+		t.emptyStreams++
+	}
+	n := t.emptyStreams
+	t.mu.Unlock()
+	switch {
+	case fromRemote > 0:
+		t.setDegraded("", nil)
+	case n >= 3:
+		t.setDegraded(fmt.Sprintf("Connected, but nothing is answering on %s from %s", remoteAddr, t.cfg.ServerLabel()), nil)
+	}
 }

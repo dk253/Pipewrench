@@ -96,6 +96,8 @@ type Options struct {
 	PortRetry time.Duration
 	// AgentRecheck is how often needs-you auth states retry. Default 30s.
 	AgentRecheck time.Duration
+	// SSM opens AWS Session Manager sessions. Nil disables SSM tunnels.
+	SSM SSMProvider
 	// DialTimeout for the TCP + SSH handshake. Default 10s.
 	DialTimeout time.Duration
 }
@@ -368,5 +370,8 @@ var _ = context.Background
 
 // newUpstream picks the transport for a tunnel.
 func (e *Engine) newUpstream(key string, c config.Connection) upstream {
+	if c.IsSSM() {
+		return newSSMSession(e, key, c)
+	}
 	return newServer(e, key, c)
 }

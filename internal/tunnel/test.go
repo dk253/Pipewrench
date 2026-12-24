@@ -18,6 +18,9 @@ import (
 func (e *Engine) Test(c config.Connection, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	if c.IsSSM() {
+		return e.testSSM(ctx, c)
+	}
 	client, err := dialSSH(ctx, e.opts, c)
 	if err != nil {
 		var unk *hostkeys.UnknownError
