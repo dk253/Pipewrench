@@ -105,7 +105,7 @@ type Engine struct {
 	opts    Options
 	mu      sync.Mutex
 	tunnels map[string]*tunnelRunner
-	servers map[string]*server
+	servers map[string]upstream
 	wg      sync.WaitGroup
 }
 
@@ -138,7 +138,7 @@ func New(opts Options) *Engine {
 	if opts.Auth == nil {
 		opts.Auth = auth.NewProvider()
 	}
-	return &Engine{opts: opts, tunnels: map[string]*tunnelRunner{}, servers: map[string]*server{}}
+	return &Engine{opts: opts, tunnels: map[string]*tunnelRunner{}, servers: map[string]upstream{}}
 }
 
 // Start turns a tunnel on. If it's already on with a different config, it
@@ -176,7 +176,7 @@ func (e *Engine) Stop(id string) {
 		return
 	}
 	t.stop()
-	e.releaseServer(t.srv)
+	e.releaseServer(t.up)
 	e.opts.Log(id, "Turned off")
 	e.opts.OnChange(id)
 }
@@ -238,7 +238,7 @@ func (e *Engine) Kick(id string) {
 	e.mu.Unlock()
 	if ok {
 		t.kick()
-		t.srv.kick()
+		t.up.kick()
 	}
 }
 
@@ -246,7 +246,7 @@ func (e *Engine) Kick(id string) {
 // Connected servers get a keepalive probe.
 func (e *Engine) RetryAll() {
 	e.mu.Lock()
-	servers := make([]*server, 0, len(e.servers))
+	servers := make([]upstream, 0, len(e.servers))
 	for _, s := range e.servers {
 		servers = append(servers, s)
 	}
@@ -266,7 +266,7 @@ func (e *Engine) RetryAll() {
 // Wake force-reconnects every server (the machine just woke from sleep).
 func (e *Engine) Wake() {
 	e.mu.Lock()
-	servers := make([]*server, 0, len(e.servers))
+	servers := make([]upstream, 0, len(e.servers))
 	for _, s := range e.servers {
 		servers = append(servers, s)
 	}
@@ -284,14 +284,14 @@ func (e *Engine) TrustHostKey(id string) error {
 	if !ok {
 		return errNotRunning
 	}
-	return t.srv.trustPending()
+	return t.up.trustPending()
 }
 
-func (e *Engine) acquireServerLocked(c config.Connection) *server {
+func (e *Engine) acquireServerLocked(c config.Connection) upstream {
 	key := c.ServerKey()
 	s, ok := e.servers[key]
 	if !ok {
-		s = newServer(e, key, c)
+		s = e.newUpstream(key, c)
 		e.servers[key] = s
 	}
 	s.addRef(c.ID)
@@ -301,11 +301,11 @@ func (e *Engine) acquireServerLocked(c config.Connection) *server {
 	return s
 }
 
-func (e *Engine) releaseServer(s *server) {
+func (e *Engine) releaseServer(s upstream) {
 	e.mu.Lock()
 	last := s.release()
 	if last {
-		delete(e.servers, s.key)
+		delete(e.servers, s.key())
 	}
 	e.mu.Unlock()
 	if last {
@@ -318,7 +318,7 @@ func (e *Engine) tunnelsForServer(key string) []string {
 	defer e.mu.Unlock()
 	var ids []string
 	for id, t := range e.tunnels {
-		if t.srv.key == key {
+		if t.up.key() == key {
 			ids = append(ids, id)
 		}
 	}
@@ -348,7 +348,9 @@ func (e *Engine) go_(f func()) {
 func sameRuntimeConfig(a, b config.Connection) bool {
 	return a.ServerKey() == b.ServerKey() && a.LocalBind == b.LocalBind && a.LocalPort == b.LocalPort &&
 		a.RemoteHost == b.RemoteHost && a.RemotePort == b.RemotePort &&
-		a.KeepAliveSec == b.KeepAliveSec && a.KeepAliveMaxMissed == b.KeepAliveMaxMissed
+		a.KeepAliveSec == b.KeepAliveSec && a.KeepAliveMaxMissed == b.KeepAliveMaxMissed &&
+		a.Transport == b.Transport && a.AWSProfile == b.AWSProfile && a.AWSRegion == b.AWSRegion &&
+		a.SSMTarget == b.SSMTarget
 }
 
 // NeedsRestart reports whether changing a running tunnel from a to b requires
@@ -363,3 +365,8 @@ const errNotRunning = engineError("tunnel is not on")
 
 // Ensure context is referenced for tooling even if unused in this file.
 var _ = context.Background
+
+// newUpstream picks the transport for a tunnel.
+func (e *Engine) newUpstream(key string, c config.Connection) upstream {
+	return newServer(e, key, c)
+}

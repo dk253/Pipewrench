@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -76,6 +77,16 @@ type Connection struct {
 	LocalPort    int    `json:"localPort"`
 	RemoteHost   string `json:"remoteHost"`
 	RemotePort   int    `json:"remotePort"`
+
+	// Transport is how the tunnel reaches the remote network: "" or "ssh"
+	// (through an SSH server) or "ssm" (AWS Session Manager). For SSM, the
+	// SSH fields are ignored and RemoteHost is as seen from the target.
+	Transport  string `json:"transport,omitempty"`
+	AWSProfile string `json:"awsProfile,omitempty"` // empty = default credential chain
+	AWSRegion  string `json:"awsRegion,omitempty"`  // empty = the profile's region
+	// SSMTarget is an instance ID (i-…, mi-…) or "tag:Key=Value", resolved to
+	// one running instance on each connect.
+	SSMTarget string `json:"ssmTarget,omitempty"`
 
 	StartOnLaunch bool `json:"startOnLaunch"`
 	ShowInMenu    bool `json:"showInMenu"`
@@ -150,8 +161,11 @@ func (c *Connection) ApplyDefaults() {
 	if c.LocalBind == "" {
 		c.LocalBind = DefaultLocalBind
 	}
-	if c.RemoteHost == "" {
+	if c.RemoteHost == "" && !c.IsSSM() {
 		c.RemoteHost = "localhost"
+	}
+	if c.Transport == TransportSSH {
+		c.Transport = "" // canonical form: empty means SSH
 	}
 	if c.KeepAliveSec <= 0 {
 		c.KeepAliveSec = DefaultKeepAliveSec
@@ -169,16 +183,49 @@ func (c *Connection) Trim() {
 	c.IdentityFile = strings.TrimSpace(c.IdentityFile)
 	c.LocalBind = strings.TrimSpace(c.LocalBind)
 	c.RemoteHost = strings.TrimSpace(c.RemoteHost)
+	c.Transport = strings.ToLower(strings.TrimSpace(c.Transport))
+	c.AWSProfile = strings.TrimSpace(c.AWSProfile)
+	c.AWSRegion = strings.ToLower(strings.TrimSpace(c.AWSRegion))
+	c.SSMTarget = strings.TrimSpace(c.SSMTarget)
 }
 
-// ServerKey identifies the SSH server a tunnel goes through. Tunnels sharing a
-// ServerKey share one SSH connection.
+// Transports.
+const (
+	TransportSSH = "ssh"
+	TransportSSM = "ssm"
+)
+
+// IsSSM reports whether the tunnel goes through AWS Session Manager.
+func (c *Connection) IsSSM() bool { return c.Transport == TransportSSM }
+
+var (
+	ssmInstanceRe = regexp.MustCompile(`^(i|mi)-[0-9a-f]{8,17}$`)
+	ssmTagRe      = regexp.MustCompile(`^tag:[^=\s]+=.+$`)
+	awsRegionRe   = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d$`)
+)
+
+// ValidSSMTarget reports whether t is an instance ID or a tag:Key=Value target.
+func ValidSSMTarget(t string) bool { return ssmInstanceRe.MatchString(t) || ssmTagRe.MatchString(t) }
+
+// ServerKey identifies the upstream a tunnel goes through. SSH tunnels sharing
+// a ServerKey share one SSH connection. An SSM session carries exactly one
+// remote host:port, so every SSM tunnel is its own upstream.
 func (c *Connection) ServerKey() string {
+	if c.IsSSM() {
+		return fmt.Sprintf("ssm|%s|%s|%s|%s:%d", c.AWSProfile, c.AWSRegion, c.SSMTarget, strings.ToLower(c.RemoteHost), c.RemotePort)
+	}
 	return fmt.Sprintf("%s@%s:%d|%s|%s", c.SSHUser, strings.ToLower(c.SSHHost), c.SSHPort, c.AuthMethod, c.IdentityFile)
 }
 
-// ServerLabel is the human label for the SSH server ("host" or "host:2222").
+// ServerLabel is the human label for the upstream: the SSH server ("host" or
+// "host:2222"), or for SSM the target ("i-0abc…", or the tag value).
 func (c *Connection) ServerLabel() string {
+	if c.IsSSM() {
+		if _, v, ok := strings.Cut(strings.TrimPrefix(c.SSMTarget, "tag:"), "="); ok && strings.HasPrefix(c.SSMTarget, "tag:") {
+			return v
+		}
+		return c.SSMTarget
+	}
 	if c.SSHPort == 0 || c.SSHPort == DefaultSSHPort {
 		return c.SSHHost
 	}
@@ -245,20 +292,19 @@ func (c *Connection) Validate(others []Connection) error {
 			break
 		}
 	}
-	if c.SSHHost == "" {
-		add("sshHost", "is required")
-	} else if strings.ContainsAny(c.SSHHost, " \t/@") {
-		add("sshHost", "must be a hostname or IP address")
-	}
-	if c.SSHUser == "" {
-		add("sshUser", "is required")
-	}
 	checkPort := func(field string, p int) {
 		if p < 1 || p > 65535 {
 			add(field, "must be between 1 and 65535")
 		}
 	}
-	checkPort("sshPort", c.SSHPort)
+	switch c.Transport {
+	case "", TransportSSH:
+		c.validateSSH(add, checkPort)
+	case TransportSSM:
+		c.validateSSM(add)
+	default:
+		add("transport", "must be ssh or ssm")
+	}
 	checkPort("localPort", c.LocalPort)
 	checkPort("remotePort", c.RemotePort)
 	if c.RemoteHost == "" {
@@ -267,6 +313,22 @@ func (c *Connection) Validate(others []Connection) error {
 	if !validBind(c.LocalBind) {
 		add("localBind", "must be an IP address, localhost, or *")
 	}
+	if len(errs) > 0 {
+		return &ValidationError{Fields: errs}
+	}
+	return nil
+}
+
+func (c *Connection) validateSSH(add func(f, e string), checkPort func(string, int)) {
+	if c.SSHHost == "" {
+		add("sshHost", "is required")
+	} else if strings.ContainsAny(c.SSHHost, " \t/@") {
+		add("sshHost", "must be a hostname or IP address")
+	}
+	if c.SSHUser == "" {
+		add("sshUser", "is required")
+	}
+	checkPort("sshPort", c.SSHPort)
 	switch c.AuthMethod {
 	case AuthAuto, AuthAgent, AuthKey, AuthPassword:
 	default:
@@ -275,10 +337,21 @@ func (c *Connection) Validate(others []Connection) error {
 	if c.AuthMethod == AuthKey && c.IdentityFile == "" {
 		add("identityFile", "is required when signing in with a specific key")
 	}
-	if len(errs) > 0 {
-		return &ValidationError{Fields: errs}
+}
+
+func (c *Connection) validateSSM(add func(f, e string)) {
+	switch {
+	case c.SSMTarget == "":
+		add("ssmTarget", "is required")
+	case !ValidSSMTarget(c.SSMTarget):
+		add("ssmTarget", "must be an instance ID (i-0123abcd…) or tag:Name=value")
 	}
-	return nil
+	if c.AWSRegion != "" && !awsRegionRe.MatchString(c.AWSRegion) {
+		add("awsRegion", "must look like us-east-2")
+	}
+	if strings.ContainsAny(c.AWSProfile, " \t\n[]") {
+		add("awsProfile", "must be a profile name from your AWS config")
+	}
 }
 
 func validBind(b string) bool {

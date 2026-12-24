@@ -18,7 +18,7 @@ import (
 type tunnelRunner struct {
 	e   *Engine
 	cfg config.Connection
-	srv *server
+	up  upstream
 
 	mu        sync.Mutex
 	listeners []net.Listener
@@ -36,9 +36,9 @@ type tunnelRunner struct {
 	conns     map[net.Conn]struct{}
 }
 
-func newTunnelRunner(e *Engine, c config.Connection, s *server) *tunnelRunner {
+func newTunnelRunner(e *Engine, c config.Connection, up upstream) *tunnelRunner {
 	return &tunnelRunner{
-		e: e, cfg: c, srv: s, since: time.Now(),
+		e: e, cfg: c, up: up, since: time.Now(),
 		kickCh: make(chan struct{}, 1), done: make(chan struct{}),
 		conns: map[net.Conn]struct{}{},
 	}
@@ -267,17 +267,12 @@ func (t *tunnelRunner) handle(ctx context.Context, local net.Conn) {
 	t.track(local, true)
 	defer t.track(local, false)
 	defer local.Close() //nolint:errcheck // done
-	// Hold the connection while SSH (re)connects.
-	client := t.srv.waitClient(ctx, t.e.opts.HoldTimeout)
-	if client == nil {
+	// Hold the connection while the upstream (re)connects.
+	remoteAddr := net.JoinHostPort(t.cfg.RemoteHost, fmt.Sprint(t.cfg.RemotePort))
+	remote, err := t.up.dialRemote(ctx, t.e.opts.HoldTimeout, t.e.opts.DialTimeout, t.cfg.RemoteHost, t.cfg.RemotePort)
+	if errors.Is(err, errUpstreamNotReady) {
 		return
 	}
-	remoteAddr := net.JoinHostPort(t.cfg.RemoteHost, fmt.Sprint(t.cfg.RemotePort))
-	// Bound the dial: a firewall that silently drops packets would otherwise
-	// hold the client for the OS TCP timeout (often over a minute).
-	dctx, cancel := context.WithTimeout(ctx, t.e.opts.DialTimeout)
-	remote, err := client.DialContext(dctx, "tcp", remoteAddr)
-	cancel()
 	if err != nil {
 		if ctx.Err() == nil {
 			t.setDegraded(fmt.Sprintf("Connected, but nothing is answering on %s on the server", remoteAddr), err)
@@ -346,9 +341,9 @@ func (t *tunnelRunner) status() Status {
 	t.mu.Lock()
 	prob, probMsg, degraded, since := t.problem, t.probMsg, t.degraded, t.since
 	t.mu.Unlock()
-	ss := t.srv.snapshot()
+	ss := t.up.snapshot()
 	st := Status{
-		ID: t.cfg.ID, ServerKey: t.srv.key, ServerState: ss.state,
+		ID: t.cfg.ID, ServerKey: t.up.key(), ServerState: ss.state,
 		ActiveConns: int(t.active.Load()), BytesIn: t.bytesIn.Load(), BytesOut: t.bytesOut.Load(),
 	}
 	switch {

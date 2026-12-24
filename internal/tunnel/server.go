@@ -20,9 +20,9 @@ import (
 // server is one pooled SSH connection shared by all tunnels to the same
 // user@host:port with the same credentials.
 type server struct {
-	e   *Engine
-	key string
-	cfg config.Connection // the first tunnel's config; only server fields are used
+	e    *Engine
+	skey string
+	cfg  config.Connection // the first tunnel's config; only server fields are used
 
 	mu        sync.Mutex
 	refs      map[string]bool
@@ -46,7 +46,7 @@ type server struct {
 
 func newServer(e *Engine, key string, c config.Connection) *server {
 	return &server{
-		e: e, key: key, cfg: c, refs: map[string]bool{},
+		e: e, skey: key, cfg: c, refs: map[string]bool{},
 		state: StateConnecting, message: "Connecting…", since: time.Now(),
 		ready:   make(chan struct{}),
 		kickCh:  make(chan struct{}, 1),
@@ -152,9 +152,9 @@ func (s *server) set(state State, msg, detail string, mut func()) {
 		if state == StateConnected {
 			logMsg = "Connected to " + s.cfg.ServerLabel()
 		}
-		s.e.logServer(s.key, logMsg)
+		s.e.logServer(s.skey, logMsg)
 	}
-	s.e.notifyServer(s.key)
+	s.e.notifyServer(s.skey)
 }
 
 // waitClient returns the SSH client, waiting up to d for a (re)connect.
@@ -272,7 +272,7 @@ func (s *server) supervise(ctx context.Context, client *ssh.Client) string {
 		case <-dead:
 			return "Lost connection to " + s.cfg.ServerLabel()
 		case r := <-s.forceCh:
-			s.e.logServer(s.key, r+" — reconnecting")
+			s.e.logServer(s.skey, r+" — reconnecting")
 			return reasonForced
 		case <-s.probeCh:
 			if !probe() {
@@ -360,7 +360,7 @@ func (s *server) trustPending() error {
 	if err := s.e.opts.HostKeys.Trust(s.cfg.SSHHost, s.cfg.SSHPort, key); err != nil {
 		return err
 	}
-	s.e.logServer(s.key, "Trusted "+s.cfg.ServerLabel()+" ("+ssh.FingerprintSHA256(key)+")")
+	s.e.logServer(s.skey, "Trusted "+s.cfg.ServerLabel()+" ("+ssh.FingerprintSHA256(key)+")")
 	s.kick()
 	return nil
 }
