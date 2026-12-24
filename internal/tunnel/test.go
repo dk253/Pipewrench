@@ -35,8 +35,11 @@ func (e *Engine) Test(c config.Connection, timeout time.Duration) error {
 	}
 	defer client.Close() //nolint:errcheck // test connection
 	remote := net.JoinHostPort(c.RemoteHost, fmt.Sprint(c.RemotePort))
-	rc, err := client.Dial("tcp", remote)
+	rc, err := client.DialContext(ctx, "tcp", remote)
 	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("connected to %s, but nothing answered on %s before the test timed out (a firewall may be dropping the connection)", c.ServerLabel(), remote)
+		}
 		return fmt.Errorf("connected to %s, but nothing is answering on %s on the server", c.ServerLabel(), remote)
 	}
 	rc.Close() //nolint:errcheck,gosec // test connection

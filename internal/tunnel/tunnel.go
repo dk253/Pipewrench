@@ -273,7 +273,11 @@ func (t *tunnelRunner) handle(ctx context.Context, local net.Conn) {
 		return
 	}
 	remoteAddr := net.JoinHostPort(t.cfg.RemoteHost, fmt.Sprint(t.cfg.RemotePort))
-	remote, err := client.Dial("tcp", remoteAddr)
+	// Bound the dial: a firewall that silently drops packets would otherwise
+	// hold the client for the OS TCP timeout (often over a minute).
+	dctx, cancel := context.WithTimeout(ctx, t.e.opts.DialTimeout)
+	remote, err := client.DialContext(dctx, "tcp", remoteAddr)
+	cancel()
 	if err != nil {
 		if ctx.Err() == nil {
 			t.setDegraded(fmt.Sprintf("Connected, but nothing is answering on %s on the server", remoteAddr), err)

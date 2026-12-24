@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"strings"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
@@ -37,7 +38,13 @@ type testSSHD struct {
 	conns    []net.Conn
 	wg       sync.WaitGroup
 	dropKA   bool
+	// release unblocks channel opens to blackholeHost when the test ends.
+	release chan struct{}
 }
+
+// blackholeHost makes the test server sit on a direct-tcpip open without
+// answering, like a firewall that silently drops packets.
+const blackholeHost = "blackhole.invalid"
 
 func newSigner(t *testing.T) ssh.Signer {
 	t.Helper()
@@ -58,7 +65,7 @@ func startSSHD(t *testing.T) *testSSHD {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &testSSHD{t: t, ln: ln, hostKey: newSigner(t), password: "s3cret"}
+	d := &testSSHD{t: t, ln: ln, hostKey: newSigner(t), password: "s3cret", release: make(chan struct{})}
 	d.wg.Add(1)
 	go d.serve()
 	t.Cleanup(d.Close)
@@ -69,6 +76,7 @@ func (d *testSSHD) port() int { return d.ln.Addr().(*net.TCPAddr).Port }
 
 func (d *testSSHD) Close() {
 	d.ln.Close()
+	close(d.release)
 	d.KillConns()
 	d.wg.Wait()
 }
@@ -140,6 +148,15 @@ func (d *testSSHD) handle(c net.Conn, cfg *ssh.ServerConfig) {
 		}
 		if err := ssh.Unmarshal(nc.ExtraData(), &p); err != nil {
 			_ = nc.Reject(ssh.ConnectionFailed, "bad")
+			continue
+		}
+		if p.Host == blackholeHost {
+			d.wg.Add(1)
+			go func(nc ssh.NewChannel) {
+				defer d.wg.Done()
+				<-d.release
+				_ = nc.Reject(ssh.ConnectionFailed, "timed out")
+			}(nc)
 			continue
 		}
 		target, err := net.Dial("tcp", net.JoinHostPort(p.Host, fmt.Sprint(p.Port)))
@@ -502,6 +519,47 @@ func TestRemoteServiceDownIsDegraded(t *testing.T) {
 	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
 	_, _ = c.Read(make([]byte, 1))
 	c.Close()
+	h.waitState(StateDegraded, 5*time.Second)
+}
+
+func TestBlackholedRemoteTestFailsFast(t *testing.T) {
+	h := newHarness(t)
+	h.savePassword()
+	h.trustServer()
+	h.conn.RemoteHost = blackholeHost
+	start := time.Now()
+	err := h.e.Test(h.conn, 2*time.Second)
+	if err == nil {
+		t.Fatal("Test succeeded against a black-holed remote")
+	}
+	if d := time.Since(start); d > 4*time.Second {
+		t.Fatalf("Test took %v; should give up near its 2s timeout", d)
+	}
+	if !strings.Contains(err.Error(), "nothing answered") {
+		t.Errorf("err = %q, want a 'nothing answered' message", err)
+	}
+}
+
+func TestBlackholedRemoteIsDegraded(t *testing.T) {
+	h := newHarness(t)
+	h.savePassword()
+	h.trustServer()
+	h.conn.RemoteHost = blackholeHost
+	h.e.Start(h.conn)
+	h.waitState(StateConnected, 5*time.Second)
+	c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", h.conn.LocalPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	// DialTimeout is 2s in the harness; the client must be released well
+	// before the OS TCP timeout.
+	_ = c.SetReadDeadline(time.Now().Add(6 * time.Second))
+	start := time.Now()
+	_, _ = c.Read(make([]byte, 1))
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("client held %v; dial should time out after ~2s", d)
+	}
 	h.waitState(StateDegraded, 5*time.Second)
 }
 
