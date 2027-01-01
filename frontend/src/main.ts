@@ -3,6 +3,7 @@ import { Events } from '@wailsio/runtime'
 import * as API from '../bindings/github.com/dk253/pipewrench/internal/ui/service.js'
 import type {
   Connection,
+  Folder,
   Settings,
 } from '../bindings/github.com/dk253/pipewrench/internal/config/models.js'
 import type {
@@ -85,7 +86,7 @@ const presetName = (p: number) => PRESETS.find(([n]) => n === p)?.[1]
 
 // ---------------------------------------------------------------- state
 
-type SheetKind = null | 'settings' | 'import' | 'export'
+type SheetKind = null | 'settings' | 'import' | 'export' | 'about'
 const S = {
   snap: null as Snapshot | null,
   selected: null as string | null,
@@ -115,14 +116,43 @@ const S = {
   claude: null as null | { claudeOnPath: boolean; command: string; desktopConfig: string },
   update: null as null | UpdateStatus,
   claudeResult: '',
+  // Folder being named inline: an existing folder's ID, or 'new'. While set,
+  // the list doesn't re-render, so typing isn't interrupted.
+  editingFolder: null as string | null,
+  // Tunnels to file under the folder being created (from "New Folder…").
+  pendingMove: [] as string[],
+  // New Tunnel started from a folder's menu lands in that folder.
+  newFolderId: '',
 }
 
 const LS_LAN_DISMISSED = 'pw.lanBannerDismissed'
+const LS_COLLAPSED = 'pw.collapsedFolders'
+// Collapsed folders are a view preference, so they live here, not in config.
+const collapsed = new Set<string>(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(LS_COLLAPSED) || '[]') as string[]
+    } catch {
+      return []
+    }
+  })(),
+)
+function setCollapsed(id: string, on: boolean) {
+  if (on) collapsed.add(id)
+  else collapsed.delete(id)
+  localStorage.setItem(LS_COLLAPSED, JSON.stringify([...collapsed]))
+}
 let awsProfiles: AWSProfile[] = []
 let awsSignIn: null | { profile: string; code: string } = null
 
 function tunnels(): TunnelView[] {
   return S.snap?.tunnels ?? []
+}
+function folders(): Folder[] {
+  return S.snap?.folders ?? []
+}
+function folderName(id: string | undefined): string {
+  return (id && folders().find((f) => f.id === id)?.name) || ''
 }
 function current(): TunnelView | undefined {
   return tunnels().find((t) => t.config.id === S.selected)
@@ -135,9 +165,20 @@ function effState(v: TunnelView): State {
 
 async function refresh() {
   S.snap = await API.Snapshot()
+  const v = current()
+  if (v && S.draft && !S.dirty && !S.isNew) {
+    S.draft.folderId = v.config.folderId
+    S.draft.revision = v.config.revision
+  }
   if (S.selected && !current() && !S.isNew) S.selected = null
   if (!S.selected && !S.isNew && tunnels().length) select(tunnels()[0].config.id, false)
   render()
+}
+
+// reveal opens the folder holding a tunnel, e.g. when it's chosen from the tray.
+function reveal(id: string) {
+  const f = tunnels().find((t) => t.config.id === id)?.config.folderId
+  if (f && collapsed.has(f)) setCollapsed(f, false)
 }
 
 function select(id: string | null, doRender = true) {
@@ -160,8 +201,11 @@ function confirmDiscard(): boolean {
 }
 
 async function startNew(prefill?: Partial<Connection>) {
+  const folderId = S.newFolderId
+  S.newFolderId = ''
   if (S.dirty && !confirmDiscard()) return
   const c = await API.NewTunnel()
+  c.folderId = folderId
   Object.assign(c, prefill ?? {})
   S.isNew = true
   S.selected = null
@@ -211,6 +255,16 @@ function buildSkeleton(root: HTMLElement) {
           'button',
           {
             class: 'quiet icon-btn',
+            onclick: () => startNewFolder(),
+            title: 'New folder (⇧⌘N)',
+            'aria-label': 'New folder',
+          },
+          icon(icons.folderPlus),
+        ),
+        h(
+          'button',
+          {
+            class: 'quiet icon-btn',
             title: 'Settings (⌘,)',
             'aria-label': 'Settings',
             onclick: () => openSheet('settings'),
@@ -226,6 +280,12 @@ function buildSkeleton(root: HTMLElement) {
         role: 'listbox',
         'aria-label': 'Tunnels',
         onkeydown: listKeys,
+        oncontextmenu: (e: MouseEvent) => {
+          // Empty space in the list: offer a new folder.
+          if ((e.target as HTMLElement).closest('.row, .group-head, .folder-head')) return
+          e.preventDefault()
+          openMenu(e, [{ label: 'New Folder', run: () => startNewFolder() }])
+        },
       }),
       h(
         'div',
@@ -236,6 +296,7 @@ function buildSkeleton(root: HTMLElement) {
           icon(icons.plus),
           'New Tunnel',
         ),
+
         h(
           'button',
           {
@@ -268,7 +329,9 @@ function groups(list: TunnelView[]) {
   return [...map.values()].sort((a, b) => a.label.localeCompare(b.label))
 }
 
-function renderList() {
+function renderList(force = false) {
+  // Don't rebuild under the user's fingers while they name a folder.
+  if (S.editingFolder && !force && document.querySelector('.folder-name-input')) return
   const all = tunnels()
   const slot = $('#filter-slot')
   if (all.length > 8) {
@@ -304,56 +367,38 @@ function renderList() {
   } else slot.replaceChildren()
 
   const q = S.filter.trim().toLowerCase()
-  const shown = q
-    ? all.filter((v) =>
-        `${v.config.name} ${v.server} ${v.config.localPort} ${v.config.remotePort}`
-          .toLowerCase()
-          .includes(q),
-      )
-    : all
+  const matches = (v: TunnelView) =>
+    `${v.config.name} ${v.server} ${v.config.localPort} ${v.config.remotePort} ${v.folder ?? ''}`
+      .toLowerCase()
+      .includes(q)
+  const shown = q ? all.filter(matches) : all
 
   const list = $('#list')
   const kids: Node[] = []
-  for (const g of groups(shown)) {
-    // Server status: shared connection (pooling) shows once on the header.
-    const on = g.items.filter((v) => v.on)
-    let serverState: State = 'off'
-    let reason = ''
-    let reasonClass = ''
-    if (on.length) {
-      const s = on[0].status
-      serverState = (s.serverState || s.state) as State
-      // SSM tunnels each have their own session, so there's no shared
-      // server state to summarise on the header (SSM-REVIEW R9).
-      const serverLevel = !g.aws && on.every((v) => v.status.message === s.message) && on.length > 1
-      if (serverLevel && ['reconnecting', 'needsYou'].includes(s.state)) {
-        reason = s.message
-      }
-      if (serverLevel && s.state === 'problem' && s.problem?.kind === 'hostKeyChanged') {
-        reason = s.message
-        reasonClass = 'problem'
-      }
-    }
-    kids.push(
+  if (S.editingFolder === 'new') kids.push(folderSection(null, []))
+  for (const f of folders()) {
+    const items = shown.filter((v) => v.config.folderId === f.id)
+    if (q && !items.length) continue
+    kids.push(folderSection(f, items, Boolean(q)))
+  }
+  const loose = shown.filter((v) => !folderName(v.config.folderId))
+  // The unfiled area is also where you drop a tunnel to take it out of a folder.
+  kids.push(
+    dropZone(
       h(
         'div',
-        { class: 'group', role: 'group', 'aria-label': g.label },
-        h(
-          'div',
-          { class: 'group-head' },
-          icon(icons.server),
-          h('span', { class: 'label', title: g.label }, g.label),
-          g.aws ? h('span', { class: 'tag' }, 'AWS') : null,
-          on.length && !g.aws ? icon(stateGlyph(serverState, 10)) : null,
-        ),
-        reason ? h('div', { class: `group-reason ${reasonClass}` }, reason) : null,
-        ...g.items.map((v) => row(v, Boolean(reason))),
+        { class: `loose ${folders().length ? 'has-folders' : ''}` },
+        folders().length
+          ? h('div', { class: 'drop-hint' }, 'Drop here to take it out of the folder')
+          : null,
+        ...serverGroups(loose),
       ),
-    )
-  }
-  if (!all.length) {
+      '',
+    ),
+  )
+  if (!all.length && !folders().length) {
     kids.push(h('div', { class: 'muted small', style: 'padding:12px 8px' }, 'No tunnels yet.'))
-  } else if (!shown.length) {
+  } else if (q && !shown.length) {
     kids.push(
       h(
         'div',
@@ -377,14 +422,443 @@ function renderList() {
     )
   }
   list.replaceChildren(...kids)
+  const input = list.querySelector<HTMLInputElement>('.folder-name-input')
+  if (input && document.activeElement !== input) {
+    input.focus()
+    input.select()
+  }
   const anyOn = all.some((v) => v.on)
   ;($('#all-off') as HTMLButtonElement).style.visibility = anyOn ? 'visible' : 'hidden'
+}
+
+// Worst state first, so a collapsed folder never hides a problem.
+const SEVERITY: State[] = [
+  'problem',
+  'needsYou',
+  'reconnecting',
+  'degraded',
+  'connecting',
+  'connected',
+]
+
+function folderSummary(items: TunnelView[]): State | null {
+  const states = items.filter((v) => v.on).map(effState)
+  return SEVERITY.find((s) => states.includes(s)) ?? null
+}
+
+function folderSection(f: Folder | null, items: TunnelView[], filtering = false): HTMLElement {
+  const id = f?.id ?? 'new'
+  const editing = S.editingFolder === id
+  const open = filtering || !f || !collapsed.has(f.id)
+  const summary = open ? null : folderSummary(items)
+  const onCount = items.filter((v) => v.on).length
+  const toggle = () => {
+    if (!f || editing) return
+    setCollapsed(f.id, open)
+    renderList()
+  }
+  const head = h(
+    'div',
+    {
+      class: 'folder-head',
+      role: 'button',
+      tabindex: editing ? undefined : '0',
+      'aria-expanded': String(open),
+      'aria-label': f
+        ? `${f.name}, ${items.length} tunnel${items.length === 1 ? '' : 's'}`
+        : 'New folder',
+      title: !open && onCount ? `${onCount} on` : undefined,
+      onclick: toggle,
+      ondblclick: (e: MouseEvent) => {
+        if (!f || editing) return
+        e.preventDefault()
+        // The two clicks toggled it twice; leave it as it was and rename.
+        startRenameFolder(f.id)
+      },
+      onkeydown: (e: KeyboardEvent) => {
+        if (editing || !f) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          toggle()
+        } else if (e.key === 'ArrowLeft' && open) toggle()
+        else if (e.key === 'ArrowRight' && !open) toggle()
+      },
+      oncontextmenu: (e: MouseEvent) => {
+        if (!f) return
+        e.preventDefault()
+        folderMenu(e, f, items)
+      },
+    },
+    h('span', { class: `chev-wrap ${open ? 'open' : ''}`, html: icons.chevron }),
+    icon(icons.folder),
+    editing ? folderNameInput(f) : h('span', { class: 'label', title: f!.name }, f!.name),
+    summary ? icon(stateGlyph(summary, 10)) : null,
+    f ? h('span', { class: 'count' }, String(items.length)) : null,
+  )
+  const body = open
+    ? h(
+        'div',
+        { class: 'folder-body' },
+        ...(items.length
+          ? serverGroups(items)
+          : f
+            ? [h('div', { class: 'folder-empty' }, 'Drag tunnels here')]
+            : []),
+      )
+    : null
+  const el = h(
+    'div',
+    { class: 'folder', role: 'group', 'aria-label': f?.name ?? 'New folder' },
+    head,
+    body,
+  )
+  return f ? dropZone(el, f.id) : el
+}
+
+function folderNameInput(f: Folder | null) {
+  let done = false
+  const input = h('input', {
+    type: 'text',
+    class: 'folder-name-input',
+    value: f?.name ?? '',
+    placeholder: 'Folder name',
+    'aria-label': 'Folder name',
+    maxlength: '60',
+    spellcheck: 'false',
+    onclick: (e: Event) => e.stopPropagation(),
+    ondblclick: (e: Event) => e.stopPropagation(),
+    onkeydown: (e: KeyboardEvent) => {
+      e.stopPropagation()
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        commit()
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        cancel()
+      }
+    },
+    // Clicking away with a bad name gives up rather than trapping focus.
+    onblur: () => commit(true),
+  }) as HTMLInputElement
+  const cancel = () => {
+    if (done) return
+    done = true
+    S.editingFolder = null
+    S.pendingMove = []
+    renderList(true)
+    $('#list').focus()
+  }
+  const commit = async (cancelOnError = false) => {
+    if (done) return
+    const name = input.value.trim()
+    if (!name || (f && name === f.name)) return cancel()
+    done = true
+    try {
+      if (f) {
+        await API.RenameFolder(f.id, name)
+      } else {
+        const created = await API.CreateFolder(name)
+        if (S.pendingMove.length) {
+          await API.MoveToFolder(S.pendingMove, created.id)
+          if (S.draft && S.pendingMove.includes(S.draft.id)) S.draft.folderId = created.id
+        }
+      }
+      S.editingFolder = null
+      S.pendingMove = []
+      await refresh()
+      $('#list').focus()
+    } catch (e) {
+      showToast(errMsg(e))
+      done = false
+      if (cancelOnError) return cancel()
+      // Keep the field so they can fix the name.
+      setTimeout(() => input.focus(), 0)
+    }
+  }
+  return input
+}
+
+function startNewFolder(moveIds: string[] = []) {
+  closeMenu()
+  S.editingFolder = 'new'
+  S.pendingMove = moveIds
+  renderList(true)
+  $('#list').scrollTop = 0
+}
+
+function startRenameFolder(id: string) {
+  closeMenu()
+  if (collapsed.has(id)) setCollapsed(id, false)
+  S.editingFolder = id
+  renderList(true)
+}
+
+async function deleteFolder(f: Folder) {
+  try {
+    const ids = (await API.DeleteFolder(f.id)) ?? []
+    setCollapsed(f.id, false)
+    await refresh()
+    const n = ids.length
+    showToast(
+      n
+        ? `Deleted folder “${f.name}”. Its ${n === 1 ? 'tunnel is' : `${n} tunnels are`} still here.`
+        : `Deleted folder “${f.name}”`,
+      {
+        label: 'Undo',
+        run: async () => {
+          try {
+            const again = await API.CreateFolder(f.name)
+            if (ids.length) await API.MoveToFolder(ids, again.id)
+          } catch (e) {
+            showToast(errMsg(e))
+          }
+          await refresh()
+        },
+      },
+    )
+  } catch (e) {
+    showToast(errMsg(e))
+  }
+}
+
+async function moveTo(ids: string[], folderId: string) {
+  if (!ids.length) return
+  try {
+    await API.MoveToFolder(ids, folderId)
+    if (S.draft && ids.includes(S.draft.id)) S.draft.folderId = folderId
+    if (folderId && collapsed.has(folderId)) setCollapsed(folderId, false)
+    await refresh()
+  } catch (e) {
+    showToast(errMsg(e))
+  }
+}
+
+// Menu entries that file tunnels under a folder.
+function moveItems(ids: string[], currentFolder: string | null): MenuItem[] {
+  const out: MenuItem[] = [{ label: 'Move to', header: true }]
+  for (const f of folders())
+    out.push({ label: f.name, checked: currentFolder === f.id, run: () => moveTo(ids, f.id) })
+  if (folders().length)
+    out.push({ label: 'No Folder', checked: currentFolder === '', run: () => moveTo(ids, '') })
+  out.push({ label: 'New Folder…', run: () => startNewFolder(ids) })
+  return out
+}
+
+function folderMenu(e: MouseEvent, f: Folder, items: TunnelView[]) {
+  openMenu(e, [
+    { label: 'Rename', run: () => startRenameFolder(f.id) },
+    {
+      label: 'New Tunnel in This Folder',
+      run: () => {
+        S.newFolderId = f.id
+        startNew()
+      },
+    },
+    items.some((v) => v.on)
+      ? {
+          label: 'Turn All Off in Folder',
+          run: () => items.forEach((v) => v.on && API.SetOn(v.config.id, false)),
+        }
+      : null,
+    { sep: true },
+    { label: 'Delete Folder', danger: true, run: () => deleteFolder(f) },
+  ])
+}
+
+function rowMenu(e: MouseEvent, v: TunnelView) {
+  openMenu(e, [
+    { label: v.on ? 'Turn Off' : 'Turn On', run: () => API.SetOn(v.config.id, !v.on) },
+    { label: 'Copy Address', run: () => copyAddr(v) },
+    { sep: true },
+    ...moveItems([v.config.id], folderName(v.config.folderId) ? v.config.folderId! : ''),
+    { sep: true },
+    { label: 'Duplicate', run: () => duplicate() },
+    { label: 'Delete', danger: true, run: () => deleteSelected() },
+  ])
+}
+
+// ---------------------------------------------------------------- drag & drop
+
+const DRAG_TYPE = 'application/x-pipewrench-tunnels'
+
+function dragSource(el: HTMLElement, ids: () => string[]) {
+  el.draggable = true
+  el.addEventListener('dragstart', (e) => {
+    if (S.editingFolder) return e.preventDefault()
+    e.dataTransfer!.setData(DRAG_TYPE, JSON.stringify(ids()))
+    e.dataTransfer!.effectAllowed = 'move'
+    // Next tick: changing layout under the pointer in dragstart cancels the
+    // drag in WebKit.
+    setTimeout(() => document.body.classList.add('dragging'), 0)
+  })
+  el.addEventListener('dragend', () => {
+    document.body.classList.remove('dragging')
+    document.querySelectorAll('.drop-over').forEach((n) => n.classList.remove('drop-over'))
+  })
+  return el
+}
+
+function dropZone(el: HTMLElement, folderId: string) {
+  const ours = (e: DragEvent) => e.dataTransfer?.types.includes(DRAG_TYPE)
+  el.addEventListener('dragover', (e) => {
+    if (!ours(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer!.dropEffect = 'move'
+    el.classList.add('drop-over')
+  })
+  el.addEventListener('dragleave', (e) => {
+    if (!el.contains(e.relatedTarget as Node)) el.classList.remove('drop-over')
+  })
+  el.addEventListener('drop', (e) => {
+    if (!ours(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    el.classList.remove('drop-over')
+    document.body.classList.remove('dragging')
+    const ids = JSON.parse(e.dataTransfer!.getData(DRAG_TYPE) || '[]') as string[]
+    moveTo(ids, folderId)
+  })
+  return el
+}
+
+// ---------------------------------------------------------------- context menu
+
+type MenuItem =
+  | {
+      label: string
+      run?: () => void
+      checked?: boolean
+      danger?: boolean
+      header?: boolean
+      sep?: never
+    }
+  | { sep: true; label?: never }
+
+function closeMenu() {
+  document.getElementById('ctx-menu')?.remove()
+}
+
+function openMenu(e: MouseEvent, items: (MenuItem | null)[]) {
+  closeMenu()
+  const buttons: HTMLButtonElement[] = []
+  const menu = h(
+    'div',
+    {
+      class: 'ctx-menu',
+      id: 'ctx-menu',
+      role: 'menu',
+      onkeydown: (ev: KeyboardEvent) => {
+        const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+        if (ev.key === 'Escape') {
+          ev.preventDefault()
+          closeMenu()
+          $('#list').focus()
+        } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          ev.preventDefault()
+          const d = ev.key === 'ArrowDown' ? 1 : -1
+          buttons[(i + d + buttons.length) % buttons.length]?.focus()
+        }
+      },
+    },
+    ...items
+      .filter((it): it is MenuItem => Boolean(it))
+      .map((it) => {
+        if (it.sep) return h('div', { class: 'sep', role: 'separator' })
+        if (it.header) return h('div', { class: 'hdr' }, it.label)
+        const b = h(
+          'button',
+          {
+            role: it.checked === undefined ? 'menuitem' : 'menuitemradio',
+            'aria-checked': it.checked === undefined ? undefined : String(it.checked),
+            class: `${it.danger ? 'danger' : ''} ${it.checked !== undefined ? 'indent' : ''}`,
+            onclick: () => {
+              closeMenu()
+              it.run?.()
+            },
+          },
+          it.checked ? icon(icons.check) : null,
+          it.label,
+        ) as HTMLButtonElement
+        buttons.push(b)
+        return b
+      }),
+  )
+  document.body.append(menu)
+  const r = menu.getBoundingClientRect()
+  const x = Math.min(e.clientX, window.innerWidth - r.width - 6)
+  const y =
+    e.clientY + r.height > window.innerHeight - 6 ? Math.max(6, e.clientY - r.height) : e.clientY
+  menu.style.left = `${Math.max(6, x)}px`
+  menu.style.top = `${y}px`
+  buttons[0]?.focus({ preventScroll: true })
+}
+
+document.addEventListener('mousedown', (e) => {
+  if (!(e.target as HTMLElement).closest('#ctx-menu')) closeMenu()
+})
+window.addEventListener('blur', closeMenu)
+window.addEventListener('resize', closeMenu)
+
+// ---------------------------------------------------------------- server groups
+
+function serverGroups(items: TunnelView[]): Node[] {
+  const kids: Node[] = []
+  for (const g of groups(items)) {
+    // Server status: shared connection (pooling) shows once on the header.
+    const on = g.items.filter((v) => v.on)
+    let serverState: State = 'off'
+    let reason = ''
+    let reasonClass = ''
+    if (on.length) {
+      const s = on[0].status
+      serverState = (s.serverState || s.state) as State
+      // SSM tunnels each have their own session, so there's no shared
+      // server state to summarise on the header (SSM-REVIEW R9).
+      const serverLevel = !g.aws && on.every((v) => v.status.message === s.message) && on.length > 1
+      if (serverLevel && ['reconnecting', 'needsYou'].includes(s.state)) {
+        reason = s.message
+      }
+      if (serverLevel && s.state === 'problem' && s.problem?.kind === 'hostKeyChanged') {
+        reason = s.message
+        reasonClass = 'problem'
+      }
+    }
+    const ids = g.items.map((v) => v.config.id)
+    const first = g.items[0].config.folderId
+    const sameFolder = g.items.every((v) => v.config.folderId === first)
+    const head = h(
+      'div',
+      {
+        class: 'group-head',
+        title: `Drag to move ${ids.length === 1 ? 'this tunnel' : `all ${ids.length} tunnels`}`,
+        oncontextmenu: (e: MouseEvent) => {
+          e.preventDefault()
+          openMenu(e, moveItems(ids, sameFolder ? (folderName(first) ? first! : '') : null))
+        },
+      },
+      icon(icons.server),
+      h('span', { class: 'label', title: g.label }, g.label),
+      g.aws ? h('span', { class: 'tag' }, 'AWS') : null,
+      on.length && !g.aws ? icon(stateGlyph(serverState, 10)) : null,
+    )
+    kids.push(
+      h(
+        'div',
+        { class: 'group', role: 'group', 'aria-label': g.label },
+        dragSource(head, () => ids),
+        reason ? h('div', { class: `group-reason ${reasonClass}` }, reason) : null,
+        ...g.items.map((v) => row(v, Boolean(reason))),
+      ),
+    )
+  }
+  return kids
 }
 
 function row(v: TunnelView, serverExplains: boolean) {
   const st = effState(v)
   const title = v.on && !serverExplains ? v.status.message : v.on ? '' : 'Off'
-  return h(
+  const el = h(
     'div',
     {
       class: `row ${v.config.id === S.selected && !S.isNew ? 'selected' : ''}`,
@@ -396,7 +870,9 @@ function row(v: TunnelView, serverExplains: boolean) {
       ondblclick: () => API.Toggle(v.config.id),
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault()
-        select(v.config.id)
+        if (S.selected !== v.config.id) select(v.config.id)
+        // A discarded selection change (unsaved edits) keeps the old tunnel.
+        if (S.selected === v.config.id) rowMenu(e, v)
       },
     },
     icon(stateGlyph(st)),
@@ -413,9 +889,11 @@ function row(v: TunnelView, serverExplains: boolean) {
       : null,
     h('span', { class: 'port' }, String(v.config.localPort)),
   )
+  return dragSource(el, () => [v.config.id])
 }
 
 function listKeys(e: KeyboardEvent) {
+  if (e.target !== e.currentTarget) return
   const ids = [...document.querySelectorAll<HTMLElement>('.row[data-id]')].map((r) => r.dataset.id!)
   const i = S.selected ? ids.indexOf(S.selected) : -1
   if (e.key === 'ArrowDown' && ids.length) {
@@ -463,10 +941,49 @@ function renderDetail(forceForm: boolean) {
     )
   }
   renderTop()
+  renderFolderField()
   $('#banners').replaceChildren(...banners())
   renderStatus()
   renderActivity()
   renderFoot()
+}
+
+// The Folder field appears once there's a folder to choose. It's rebuilt only
+// when the choices change, so an open menu isn't yanked away by a refresh.
+function renderFolderField() {
+  const slot = document.getElementById('folder-slot')
+  const c = S.draft
+  if (!slot || !c) return
+  const fs = folders()
+  const value = folderName(c.folderId) ? c.folderId! : ''
+  const sig = JSON.stringify([fs, value])
+  if (slot.dataset.sig === sig) return
+  slot.dataset.sig = sig
+  if (!fs.length) {
+    slot.replaceChildren()
+    return
+  }
+  slot.replaceChildren(
+    h('label', { for: 'f-folder' }, 'Folder'),
+    h(
+      'div',
+      {},
+      h(
+        'select',
+        {
+          id: 'f-folder',
+          'data-field': 'folderId',
+          onchange: (e: Event) => {
+            c.folderId = (e.target as HTMLSelectElement).value
+            slot.dataset.sig = JSON.stringify([fs, c.folderId])
+            markDirty()
+          },
+        },
+        h('option', { value: '', selected: value === '' }, 'None'),
+        ...fs.map((f) => h('option', { value: f.id, selected: value === f.id }, f.name)),
+      ),
+    ),
+  )
 }
 
 function emptyState() {
@@ -1641,6 +2158,7 @@ function buildForm(): HTMLElement {
       ),
       fieldErr('name'),
     ),
+    h('div', { id: 'folder-slot', style: 'display:contents' }),
     h('label', {}, 'Connect through'),
     h('div', {}, transport, fieldErr('transport')),
     ...ssmFields,
@@ -1802,6 +2320,7 @@ async function save() {
     S.dirty = false
     S.selected = res.tunnel.id
     await refresh()
+    reveal(res.tunnel.id)
     select(res.tunnel.id)
     if (res.pendingRestart) showToast("Saved. Changes apply next time it's turned on.")
   } catch (e) {
@@ -1855,7 +2374,7 @@ async function duplicate() {
 
 async function openSheet(kind: SheetKind) {
   S.sheet = kind
-  if (kind === 'settings') {
+  if (kind === 'settings' || kind === 'about') {
     S.claude = await API.ClaudeSetupInfo()
     S.claudeResult = ''
     S.update = await API.UpdateStatus()
@@ -2088,7 +2607,13 @@ function renderSheet() {
   old?.remove()
   if (!S.sheet) return
   const body =
-    S.sheet === 'settings' ? settingsSheet() : S.sheet === 'export' ? exportSheet() : importSheet()
+    S.sheet === 'settings'
+      ? settingsSheet()
+      : S.sheet === 'about'
+        ? aboutSheet()
+        : S.sheet === 'export'
+          ? exportSheet()
+          : importSheet()
   const backdrop = h(
     'div',
     {
@@ -2423,7 +2948,12 @@ function settingsSheet() {
           'div',
           { class: 'col' },
           h('button', { class: 'link', onclick: () => API.OpenLogs() }, 'Open log folder'),
-          h('div', { class: 'muted small' }, `PipeWrench ${S.snap!.version}`),
+          h('button', { class: 'link', onclick: () => API.OpenLink('issues') }, 'Report a problem'),
+          h(
+            'button',
+            { class: 'link', onclick: () => openSheet('about') },
+            `About PipeWrench ${S.snap!.version}`,
+          ),
         ),
       ),
     ),
@@ -2431,6 +2961,79 @@ function settingsSheet() {
       'footer',
       {},
       h('button', { class: 'quiet danger', onclick: () => API.Quit() }, 'Quit PipeWrench'),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'primary', onclick: closeSheet }, 'Done'),
+    ),
+  )
+}
+
+const OS_NAMES: Record<string, string> = { darwin: 'macOS', windows: 'Windows', linux: 'Linux' }
+
+function aboutSheet() {
+  const snap = S.snap!
+  const os = OS_NAMES[snap.os] ?? snap.os
+  const info = `PipeWrench ${snap.version} (${os})`
+  const link = (kind: string, label: string) =>
+    h('button', { class: 'link', onclick: () => API.OpenLink(kind) }, label)
+  const u = S.update
+  return h(
+    'div',
+    { class: 'sheet about', role: 'dialog', 'aria-label': 'About PipeWrench' },
+    h(
+      'header',
+      {},
+      h('h3', {}, 'About PipeWrench'),
+      h(
+        'button',
+        { class: 'quiet icon-btn', 'aria-label': 'Close', onclick: closeSheet },
+        icon(icons.close),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'body' },
+      h(
+        'div',
+        { class: 'about-hero' },
+        h('span', { html: icons.pipe }),
+        h('h2', {}, 'PipeWrench'),
+        h('p', { class: 'muted' }, 'Keeps your SSH and AWS tunnels open.'),
+        h(
+          'div',
+          { class: 'about-version' },
+          h('span', { class: 'selectable' }, `Version ${snap.version}`),
+          h(
+            'button',
+            {
+              class: 'quiet icon-btn',
+              title: 'Copy version info',
+              'aria-label': 'Copy version info',
+              onclick: () => (API.CopyText(info), showToast(`Copied “${info}”`)),
+            },
+            icon(icons.copy),
+          ),
+        ),
+        u && updateLine(u) ? h('p', { class: 'small muted', role: 'status' }, updateLine(u)) : null,
+      ),
+      h(
+        'div',
+        { class: 'about-links' },
+        link('repo', 'Source code on GitHub'),
+        link('releaseNotes', 'What’s new in this version'),
+        link('issues', 'Report a problem or suggest a feature'),
+        link('website', 'Download page'),
+      ),
+      h(
+        'p',
+        { class: 'small muted about-legal' },
+        '© 2026 Dave Kearney. Free and open source under the ',
+        link('license', 'Apache License 2.0'),
+        '. Includes the AWS Session Manager protocol from Amazon (Apache 2.0).',
+      ),
+    ),
+    h(
+      'footer',
+      {},
       h('span', { class: 'spacer' }),
       h('button', { class: 'primary', onclick: closeSheet }, 'Done'),
     ),
@@ -2524,7 +3127,10 @@ function renderToast() {
 
 document.addEventListener('keydown', (e) => {
   const mod = e.metaKey || e.ctrlKey
-  if (mod && e.key === 'n') {
+  if (mod && e.shiftKey && e.key.toLowerCase() === 'n') {
+    e.preventDefault()
+    startNewFolder()
+  } else if (mod && e.key === 'n') {
     e.preventDefault()
     startNew()
   } else if (mod && e.key === 's') {
@@ -2551,9 +3157,14 @@ document.addEventListener('keydown', (e) => {
 Events.On('pw:changed', () => refresh())
 Events.On('pw:select', (ev: { data: unknown }) => {
   const id = Array.isArray(ev.data) ? String(ev.data[0]) : String(ev.data)
-  if (id) refresh().then(() => select(id))
+  if (id)
+    refresh().then(() => {
+      reveal(id)
+      select(id)
+    })
 })
 Events.On('pw:settings', () => openSheet('settings'))
+Events.On('pw:about', () => openSheet('about'))
 Events.On('pw:update', async () => {
   S.update = await API.UpdateStatus()
   if (S.sheet === 'settings') renderSheet()

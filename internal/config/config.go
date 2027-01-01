@@ -91,6 +91,10 @@ type Connection struct {
 	StartOnLaunch bool `json:"startOnLaunch"`
 	ShowInMenu    bool `json:"showInMenu"`
 
+	// FolderID is the Folder this tunnel is filed under; empty means none.
+	// Folders only organise the list: they never affect the connection.
+	FolderID string `json:"folderId,omitempty"`
+
 	// Engine tuning. Not shown in the UI.
 	KeepAliveSec       int `json:"keepAliveSec"`
 	KeepAliveMaxMissed int `json:"keepAliveMaxMissed"`
@@ -118,10 +122,20 @@ type Settings struct {
 // AutoUpdateOn reports whether updates install by themselves.
 func (s Settings) AutoUpdateOn() bool { return s.AutoUpdate == nil || *s.AutoUpdate }
 
+// Folder groups tunnels in the window and the tray menu.
+type Folder struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// MaxFolderName is the longest folder name allowed, in characters.
+const MaxFolderName = 60
+
 // File is the on-disk config document.
 type File struct {
 	Version     int          `json:"version"`
 	Settings    Settings     `json:"settings"`
+	Folders     []Folder     `json:"folders,omitempty"`
 	Connections []Connection `json:"connections"`
 	// Desired records which tunnels the user left on, so tunnels with
 	// StartOnLaunch come back after a restart. Keyed by connection ID.
@@ -415,11 +429,74 @@ func (f *File) Find(idOrName string) int {
 	return -1
 }
 
-// Sort orders connections by name (case-insensitive).
+// Sort orders connections and folders by name (case-insensitive).
 func (f *File) Sort() {
 	sort.SliceStable(f.Connections, func(i, j int) bool {
 		return strings.ToLower(f.Connections[i].Name) < strings.ToLower(f.Connections[j].Name)
 	})
+	sort.SliceStable(f.Folders, func(i, j int) bool {
+		return strings.ToLower(f.Folders[i].Name) < strings.ToLower(f.Folders[j].Name)
+	})
+}
+
+// FindFolder returns the index of a folder by ID or exact (case-insensitive)
+// name, or -1.
+func (f *File) FindFolder(idOrName string) int {
+	for i, d := range f.Folders {
+		if d.ID == idOrName {
+			return i
+		}
+	}
+	for i, d := range f.Folders {
+		if strings.EqualFold(d.Name, idOrName) {
+			return i
+		}
+	}
+	return -1
+}
+
+// FolderName returns the name of the folder with this ID, or "".
+func (f *File) FolderName(id string) string {
+	if id == "" {
+		return ""
+	}
+	for _, d := range f.Folders {
+		if d.ID == id {
+			return d.Name
+		}
+	}
+	return ""
+}
+
+// ValidateFolderName trims a folder name and checks it is usable and not
+// taken by another folder (selfID is the folder being renamed, if any).
+func (f *File) ValidateFolderName(name, selfID string) (string, error) {
+	name = NormalizeFolderName(name)
+	switch {
+	case name == "":
+		return "", errors.New("a folder needs a name")
+	case len([]rune(name)) > MaxFolderName:
+		return "", fmt.Errorf("folder names can be up to %d characters", MaxFolderName)
+	}
+	for _, d := range f.Folders {
+		if d.ID != selfID && strings.EqualFold(d.Name, name) {
+			return "", fmt.Errorf("there's already a folder called %q", d.Name)
+		}
+	}
+	return name, nil
+}
+
+// NormalizeFolderName trims a folder name and collapses inner whitespace
+// (including newlines, which would break the tray menu).
+func NormalizeFolderName(name string) string { return strings.Join(strings.Fields(name), " ") }
+
+// DropMissingFolders clears folder IDs that don't match a folder.
+func (f *File) DropMissingFolders() {
+	for i := range f.Connections {
+		if id := f.Connections[i].FolderID; id != "" && f.FolderName(id) == "" {
+			f.Connections[i].FolderID = ""
+		}
+	}
 }
 
 // UniqueName returns base, or "base 2", "base 3"... if taken.
@@ -475,6 +552,7 @@ func Load(path string) (*File, error) {
 	for i := range f.Connections {
 		f.Connections[i].ApplyDefaults()
 	}
+	f.DropMissingFolders()
 	return f, nil
 }
 

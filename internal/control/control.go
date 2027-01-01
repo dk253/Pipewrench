@@ -82,6 +82,7 @@ type TunnelInfo struct {
 	RemoteHost         string         `json:"remoteHost"`
 	RemotePort         int            `json:"remotePort"`
 	Transport          string         `json:"transport"`
+	Folder             string         `json:"folder,omitempty"`
 	AWSProfile         string         `json:"awsProfile,omitempty"`
 	AWSRegion          string         `json:"awsRegion,omitempty"`
 	SSMTarget          string         `json:"ssmTarget,omitempty"`
@@ -118,7 +119,7 @@ func toInfo(v manager.TunnelView) TunnelInfo {
 		ID: c.ID, Name: c.Name, SSHHost: c.SSHHost, SSHPort: c.SSHPort, SSHUser: c.SSHUser,
 		AuthMethod: c.AuthMethod, IdentityFile: c.IdentityFile, LocalBind: c.LocalBind, LocalPort: c.LocalPort,
 		RemoteHost: c.RemoteHost, RemotePort: c.RemotePort, StartOnLaunch: c.StartOnLaunch, ShowInMenu: c.ShowInMenu,
-		Transport: transportName(c), AWSProfile: c.AWSProfile, AWSRegion: c.AWSRegion, SSMTarget: c.SSMTarget,
+		Transport: transportName(c), Folder: v.Folder, AWSProfile: c.AWSProfile, AWSRegion: c.AWSRegion, SSMTarget: c.SSMTarget,
 		KeepAliveSec: c.KeepAliveSec, KeepAliveMaxMissed: c.KeepAliveMaxMissed,
 		Revision: c.Revision, UpdatedAt: c.UpdatedAt, UpdatedBy: c.UpdatedBy,
 		On: v.On, State: v.Status.State, Message: v.Status.Message, Since: v.Status.Since,
@@ -267,6 +268,8 @@ type TunnelSpec struct {
 	ShowInMenu         *bool  `json:"showInMenu"`
 	KeepAliveSec       int    `json:"keepAliveSec"`
 	KeepAliveMaxMissed int    `json:"keepAliveMaxMissed"`
+	// Folder is a folder name; it's created if it doesn't exist.
+	Folder string `json:"folder"`
 }
 
 func (t TunnelSpec) toConnection() config.Connection {
@@ -417,6 +420,13 @@ func (s *Server) dispatch(req Request) (any, error) {
 		c := p.Tunnel.toConnection()
 		if err := lanGuard(c.LocalBind, p.AllowLanExposure); err != nil {
 			return nil, err
+		}
+		if name := strings.TrimSpace(p.Tunnel.Folder); name != "" {
+			d, err := s.M.EnsureFolder(name, by)
+			if err != nil {
+				return nil, &Error{Code: CodeValidation, Message: err.Error()}
+			}
+			c.FolderID = d.ID
 		}
 		saved, err := s.M.Add(c, by)
 		if err != nil {

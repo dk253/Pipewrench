@@ -45,6 +45,7 @@ type TunnelView struct {
 	On              bool              `json:"on"`
 	Server          string            `json:"server"`
 	ServerKey       string            `json:"serverKey"`
+	Folder          string            `json:"folder,omitempty"` // folder name; "" if none
 	LANExposed      bool              `json:"lanExposed"`
 	SharesPortWith  []string          `json:"sharesPortWith,omitempty"`
 	ChangedByClaude *time.Time        `json:"changedByClaude,omitempty"`
@@ -53,6 +54,7 @@ type TunnelView struct {
 // Snapshot is everything the UI needs.
 type Snapshot struct {
 	Tunnels              []TunnelView    `json:"tunnels"`
+	Folders              []config.Folder `json:"folders"`
 	Settings             config.Settings `json:"settings"`
 	SecurePipesAvailable bool            `json:"securePipesAvailable"`
 	Notice               string          `json:"notice,omitempty"`
@@ -325,6 +327,11 @@ func (m *Manager) Activity(id string) []ActivityEntry {
 func (m *Manager) Snapshot() Snapshot {
 	m.mu.Lock()
 	conns := append([]config.Connection(nil), m.cfg.Connections...)
+	folders := append([]config.Folder{}, m.cfg.Folders...)
+	folderNames := map[string]string{}
+	for _, d := range folders {
+		folderNames[d.ID] = d.Name
+	}
 	settings := m.cfg.Settings
 	notice := m.notice
 	var undo string
@@ -343,6 +350,7 @@ func (m *Manager) Snapshot() Snapshot {
 		v := TunnelView{
 			Config: c, Status: m.engine.Status(c.ID), On: m.engine.IsOn(c.ID),
 			Server: c.ServerLabel(), ServerKey: c.ServerKey(), LANExposed: c.IsLANExposed(),
+			Folder: folderNames[c.FolderID],
 		}
 		for _, n := range ports[c.LocalPort] {
 			if n != c.Name {
@@ -356,7 +364,7 @@ func (m *Manager) Snapshot() Snapshot {
 		views = append(views, v)
 	}
 	return Snapshot{
-		Tunnels: views, Settings: settings, SecurePipesAvailable: securepipes.Available(),
+		Tunnels: views, Folders: folders, Settings: settings, SecurePipesAvailable: securepipes.Available(),
 		Notice: notice, CanUndo: undo, Version: Version, OS: runtime.GOOS, ClaudeLastUsed: claudeAt,
 	}
 }
@@ -399,6 +407,9 @@ func (m *Manager) TouchClaude() {
 // --- mutations ---
 
 func (m *Manager) save(by, action, detail string) error {
+	// A tunnel can only be filed under a folder that exists (undo, import,
+	// or an edit that raced a folder delete).
+	m.cfg.DropMissingFolders()
 	if err := snapshotHistory(m.opts.DataDir, m.opts.ConfigPath); err != nil {
 		m.log("", "history snapshot failed: "+err.Error())
 	}
@@ -503,6 +514,19 @@ func (m *Manager) Patch(idOrName string, changes map[string]any, revision int, r
 		return UpdateResult{}, ErrNotFound
 	}
 	cur := m.cfg.Connections[i]
+	// "folder" takes a folder name (created if new); "folderId" an ID.
+	if v, ok := changes["folder"]; ok {
+		id, err := m.resolveFolderLocked(v, by)
+		if err != nil {
+			m.mu.Unlock()
+			return UpdateResult{}, err
+		}
+		changes = copyWith(changes, "folderId", id)
+		delete(changes, "folder")
+	} else if v, ok := changes["folderId"].(string); ok && v != "" && m.cfg.FolderName(v) == "" {
+		m.mu.Unlock()
+		return UpdateResult{}, ErrFolderNotFound
+	}
 	m.mu.Unlock()
 	b, _ := json.Marshal(cur)
 	var merged map[string]any
@@ -521,6 +545,15 @@ func (m *Manager) Patch(idOrName string, changes map[string]any, revision int, r
 	}
 	next.ID = cur.ID
 	return m.Update(next, revision, restart, by)
+}
+
+func copyWith(m map[string]any, k string, v any) map[string]any {
+	out := make(map[string]any, len(m)+1)
+	for kk, vv := range m {
+		out[kk] = vv
+	}
+	out[k] = v
+	return out
 }
 
 // Remove deletes a tunnel (turning it off first) and returns the deleted

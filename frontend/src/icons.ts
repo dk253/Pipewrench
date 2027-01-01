@@ -84,5 +84,18 @@ export const icons = {
     13,
     'srv',
   ),
+  folder: svg(
+    `<path d="M2.5 4.6c0-.6.5-1.1 1.1-1.1h2.6l1.4 1.5h4.8c.6 0 1.1.5 1.1 1.1v5.8c0 .6-.5 1.1-1.1 1.1H3.6c-.6 0-1.1-.5-1.1-1.1z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>`,
+    14,
+    'fld',
+  ),
+  folderPlus: svg(
+    `<path d="M2.5 4.6c0-.6.5-1.1 1.1-1.1h2.6l1.4 1.5h4.8c.6 0 1.1.5 1.1 1.1v5.8c0 .6-.5 1.1-1.1 1.1H3.6c-.6 0-1.1-.5-1.1-1.1z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 7.2v3.6M6.2 9h3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>`,
+  ),
+  check: svg(
+    `<path d="M3.8 8.4 6.6 11.2 12.2 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    12,
+    'chk',
+  ),
   pipe: `<svg class="icon brand" width="44" height="44" viewBox="0 0 44 44" fill="none" aria-hidden="true"><rect x="5" y="12" width="7" height="20" rx="2" fill="currentColor"/><rect x="32" y="12" width="7" height="20" rx="2" fill="currentColor"/><rect x="11" y="17" width="22" height="10" fill="currentColor" opacity=".55"/></svg>`,
 }

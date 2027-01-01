@@ -30,7 +30,7 @@ const fieldDocs = `Tunnel fields: name (string, unique), transport ("ssh" defaul
 	`exposes the port to the network and requires allowLanExposure), localPort (port on this computer; defaults to remotePort), ` +
 	`remoteHost (host as seen FROM the SSH server, default "localhost"), remotePort (service port on that host, e.g. 3306 MySQL, ` +
 	`5432 Postgres, 6379 Redis, 27017 MongoDB, 5672 RabbitMQ, 15672 RabbitMQ admin), startOnLaunch (turn on when PipeWrench starts), ` +
-	`showInMenu (default true). Passwords and key passphrases can NEVER be set through these tools: the user enters them in PipeWrench.`
+	`showInMenu (default true), folder (name of a folder to file it under in the app, e.g. "Staging"; created if new; "" for none). Passwords and key passphrases can NEVER be set through these tools: the user enters them in PipeWrench.`
 
 // Options for the MCP server.
 type Options struct {
@@ -61,6 +61,7 @@ type specArgs struct {
 	ShowInMenu         *bool  `json:"showInMenu,omitempty" jsonschema:"show in the menu bar menu (default true)"`
 	KeepAliveSec       int    `json:"keepAliveSec,omitempty" jsonschema:"seconds between keepalive checks (default 15)"`
 	KeepAliveMaxMissed int    `json:"keepAliveMaxMissed,omitempty" jsonschema:"missed keepalives before reconnecting (default 3)"`
+	Folder             string `json:"folder,omitempty" jsonschema:"folder name to file the tunnel under in the app (created if new)"`
 }
 
 type addArgs struct {

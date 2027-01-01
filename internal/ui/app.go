@@ -286,7 +286,7 @@ func (s *Shell) rebuildMenu(force bool) {
 			continue
 		}
 		cap, _ := caption(v)
-		fmt.Fprintf(&key, "%s|%s|%s|%v\n", v.Config.ID, v.Config.Name, v.Status.State, cap)
+		fmt.Fprintf(&key, "%s|%s|%s|%s|%v\n", v.Config.ID, v.Config.Name, v.Folder, v.Status.State, cap)
 		if v.On {
 			anyOn = true
 			switch v.Status.State {
@@ -325,11 +325,19 @@ func (s *Shell) rebuildMenu(force bool) {
 		menu.Add("No tunnels yet").SetEnabled(false)
 		menu.Add("New Tunnel…").OnClick(func(*application.Context) { s.ShowMain(""); s.app.Event.Emit("pw:new") })
 	}
-	for _, v := range snap.Tunnels {
-		if !v.Config.ShowInMenu {
+	for i, v := range trayOrder(snap) {
+		if v.header != "" {
+			if i > 0 {
+				menu.AddSeparator()
+			}
+			menu.Add(v.header).SetEnabled(false)
 			continue
 		}
-		v := v
+		if v.separator {
+			menu.AddSeparator()
+			continue
+		}
+		v := v.TunnelView
 		state := v.Status.State
 		if !v.On {
 			state = tunnel.StateOff
@@ -362,11 +370,50 @@ func (s *Shell) rebuildMenu(force bool) {
 	}
 	menu.Add("Open PipeWrench…").SetAccelerator("CmdOrCtrl+O").OnClick(func(*application.Context) { s.ShowMain("") })
 	menu.Add("Settings…").SetAccelerator("CmdOrCtrl+,").OnClick(func(*application.Context) { s.ShowSettings() })
+	menu.Add("About PipeWrench…").OnClick(func(*application.Context) { s.ShowAbout() })
 	menu.Add("Quit PipeWrench").SetAccelerator("CmdOrCtrl+Q").OnClick(func(*application.Context) { s.quit() })
 	application.InvokeAsync(func() {
 		s.tray.SetMenu(menu)
 		s.setTrayIcon(trayState)
 	})
+}
+
+// trayItem is a tunnel row, a folder header, or a separator.
+type trayItem struct {
+	manager.TunnelView
+	header    string
+	separator bool
+}
+
+// trayOrder lists tunnels shown in the menu: each folder (alphabetical)
+// under its name, then the tunnels not in a folder. Without folders it's the
+// plain alphabetical list.
+func trayOrder(snap manager.Snapshot) []trayItem {
+	byFolder := map[string][]manager.TunnelView{}
+	for _, v := range snap.Tunnels {
+		if v.Config.ShowInMenu {
+			byFolder[v.Folder] = append(byFolder[v.Folder], v)
+		}
+	}
+	var out []trayItem
+	for _, d := range snap.Folders {
+		if len(byFolder[d.Name]) == 0 {
+			continue
+		}
+		out = append(out, trayItem{header: d.Name})
+		for _, v := range byFolder[d.Name] {
+			out = append(out, trayItem{TunnelView: v})
+		}
+	}
+	if loose := byFolder[""]; len(loose) > 0 {
+		if len(out) > 0 {
+			out = append(out, trayItem{separator: true})
+		}
+		for _, v := range loose {
+			out = append(out, trayItem{TunnelView: v})
+		}
+	}
+	return out
 }
 
 // --- frontend service ---
@@ -464,6 +511,27 @@ func (svc *Service) Undo() (config.Connection, error) { return svc.s.m.Undo(conf
 // Duplicate copies a tunnel.
 func (svc *Service) Duplicate(id string) (config.Connection, error) {
 	return svc.s.m.Duplicate(id, config.ByUI)
+}
+
+// CreateFolder adds an empty folder.
+func (svc *Service) CreateFolder(name string) (config.Folder, error) {
+	return svc.s.m.CreateFolder(name, config.ByUI)
+}
+
+// RenameFolder renames a folder.
+func (svc *Service) RenameFolder(id, name string) (config.Folder, error) {
+	return svc.s.m.RenameFolder(id, name, config.ByUI)
+}
+
+// DeleteFolder removes a folder, keeping its tunnels. It returns the IDs of
+// the tunnels that were in it, for Undo.
+func (svc *Service) DeleteFolder(id string) ([]string, error) {
+	return svc.s.m.DeleteFolder(id, config.ByUI)
+}
+
+// MoveToFolder files tunnels under a folder ("" for none).
+func (svc *Service) MoveToFolder(ids []string, folderID string) (int, error) {
+	return svc.s.m.MoveToFolder(ids, folderID, config.ByUI)
 }
 
 // TurnAllOff stops every tunnel.
@@ -705,6 +773,37 @@ func (svc *Service) OpenReleasePage() error {
 		url = "https://github.com/" + update.Repo + "/releases/latest"
 	}
 	return svc.s.app.Browser.OpenURL(url)
+}
+
+// OpenLink opens one of PipeWrench's own pages in the browser. The frontend
+// names the page; it can't pass a URL.
+func (svc *Service) OpenLink(kind string) error {
+	repo := "https://github.com/" + update.Repo
+	var url string
+	switch kind {
+	case "repo":
+		url = repo
+	case "releaseNotes":
+		url = repo + "/releases"
+		if v := manager.Version; !strings.Contains(v, "dev") {
+			url += "/tag/v" + strings.TrimPrefix(v, "v")
+		}
+	case "issues":
+		url = repo + "/issues"
+	case "license":
+		url = repo + "/blob/main/LICENSE"
+	case "website":
+		url = "https://seamless.partners/pipewrench"
+	default:
+		return fmt.Errorf("unknown link %q", kind)
+	}
+	return svc.s.app.Browser.OpenURL(url)
+}
+
+// ShowAbout opens the About view.
+func (s *Shell) ShowAbout() {
+	s.ShowMain("")
+	s.app.Event.Emit("pw:about")
 }
 
 // RestartToUpdate installs the downloaded update and restarts.

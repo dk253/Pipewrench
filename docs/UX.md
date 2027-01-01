@@ -106,6 +106,19 @@ One window: a **list on the left grouped by server**, and the **selected tunnel'
 - **Context menu** on a row: Turn On/Off, Copy Address, Duplicate, Delete.
 - **Keyboard:** ⌘N new, ⌘D duplicate, ⌫ delete, ⌘C copy the address of the selected tunnel, ↑↓ select, Space toggle.
 
+### 2.3a Folders (added 2027-01-01)
+Folders let the user file tunnels by client or project ("Acme", "Globex"). They sit **above** the server groups: folder ▸ server ▸ tunnel, so pooled server status still shows once per server.
+- **Folder row:** chevron, folder icon, name, tunnel count. Click (or Enter/Space, ←/→) collapses it; collapsed state is remembered on this computer. A collapsed folder shows the **worst** state of its on tunnels (e.g. ✕), so a problem is never hidden.
+- **Create:** the folder+ button in the title bar, ⇧⌘N, or right-click empty list space → *New Folder*. The name is typed in place: Enter saves, Esc cancels. Names are unique (ignoring case), up to 60 characters.
+- **Rename:** double-click the name, or right-click → *Rename*.
+- **Delete:** right-click → *Delete Folder*. Immediate, with an Undo toast. **The tunnels are never deleted**; they move out of the folder ("Deleted folder “Acme”. Its 3 tunnels are still here.").
+- **Move:** drag a tunnel, or a whole server header, onto a folder, or onto the unfiled area ("Drop here to take it out of the folder"). Or right-click a tunnel or server header → *Move to* ▸ folder / *No Folder* / *New Folder…*. The form has a **Folder** field once any folder exists.
+- Moving is organisation only: it never restarts or turns off a tunnel.
+- Unfiled tunnels appear below the folders, grouped by server as before. With no folders, the list looks exactly as it did.
+- **Tray:** each folder's name is a grey heading above its tunnels, then a separator and the unfiled tunnels. There are no submenus, so every tunnel stays one click away.
+- **Claude / MCP:** tunnels have a `folder` field (the name). Setting it files the tunnel, creating the folder if needed; `""` takes it out.
+- The right-click menu on a tunnel row (§2.3) is: Turn On/Off, Copy Address, Move to ▸, Duplicate, Delete.
+
 ### 2.4 The tunnel form (new and edit share it)
 Labels follow the data's path from the server to your machine, in plain words:
 
@@ -188,7 +201,7 @@ Updates      ☑ Install updates automatically
              [Check for Updates] → [Restart to Update]   "1.2.0 is ready."
 Help         Open log folder · Report a problem
 ```
-That's it. "About PipeWrench" is in the app menu (macOS) or the window's ⋯ menu (Windows).
+That's it. **About PipeWrench** (added 2027-01-01) is a small sheet opened from the tray menu (*About PipeWrench…*) and from Settings → Help. It shows the app mark, the version (with a copy button for bug reports) and the update status line. It links to the source on GitHub, *What's new in this version* (that release's notes), *Report a problem or suggest a feature* (GitHub issues) and the download page. It ends with the license line: Apache 2.0 and the AWS Session Manager credit. Links open in the browser through a fixed list; the window can't open arbitrary URLs.
 
 - **Changes made by Claude** are visible where the user looks: the Activity line "Changed by Claude 5 min ago — **Undo**", a subtle ✦ on the row for 24h, and a grouped quiet notification. Claude never triggers trust or passphrase prompts on its own; those surface as normal needs-you states.
 
